@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -36,6 +36,49 @@ test("builds the default configuration file contents", () => {
 	});
 });
 
+test("prefers the standard global config and falls back only when it is absent", (t) => {
+	const agentDir = mkdtempSync(join(tmpdir(), "ai-approval-filenames-"));
+	t.after(() => rmSync(agentDir, { recursive: true, force: true }));
+	const globalPath = join(agentDir, "pi-ai-approval.json");
+	const legacyPath = join(agentDir, "ai-approval.json");
+	const load = () => loadApprovalConfig({
+		cwd: agentDir,
+		projectTrusted: false,
+		agentDir,
+		env: {},
+	});
+
+	writeFileSync(legacyPath, JSON.stringify({ policy: "legacy policy" }));
+	const legacy = load();
+	assert.equal(legacy.globalConfigPresent, true);
+	assert.equal(legacy.globalPath, globalPath);
+	assert.equal(legacy.globalConfigPath, legacyPath);
+	assert.equal(legacy.policy, "legacy policy");
+	assert.deepEqual(legacy.warnings, []);
+
+	writeFileSync(globalPath, JSON.stringify({ timeoutMs: 60_000 }));
+	const both = load();
+	assert.equal(both.globalConfigPath, globalPath);
+	assert.equal(both.timeoutMs, 60_000);
+	assert.equal(both.policy, undefined, "the legacy file must not be merged");
+	assert.equal(both.warnings.length, 1);
+	assert.ok(both.warnings[0].includes(`Using ${globalPath}; the legacy file is ignored.`));
+	assert.ok(both.warnings[0].includes(legacyPath));
+
+	writeFileSync(globalPath, "{");
+	const invalid = load();
+	assert.equal(invalid.policy, undefined, "an invalid standard file must not select the legacy file");
+	assert.ok(invalid.warnings.some((warning) => warning.startsWith(`Invalid or unreadable ${globalPath}:`)));
+
+	rmSync(legacyPath);
+	writeFileSync(globalPath, JSON.stringify({ policy: "standard policy" }));
+	const standard = load();
+	assert.equal(standard.globalConfigPresent, true);
+	assert.equal(standard.globalConfigPath, globalPath);
+	assert.equal(standard.policy, "standard policy");
+	assert.deepEqual(standard.warnings, []);
+});
+
 test("loads global and trusted project config with documented precedence", () => {
 	const root = mkdtempSync(join(tmpdir(), "ai-approval-"));
 	const agentDir = join(root, "agent");
@@ -43,7 +86,7 @@ test("loads global and trusted project config with documented precedence", () =>
 	mkdirSync(join(cwd, ".pi"), { recursive: true });
 	mkdirSync(agentDir, { recursive: true });
 	writeFileSync(
-		join(agentDir, "ai-approval.json"),
+		join(agentDir, "pi-ai-approval.json"),
 		JSON.stringify({
 			primaryModel: "global/reviewer",
 			secondaryModel: "global/fallback",

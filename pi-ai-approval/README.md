@@ -75,7 +75,9 @@ Example: a command keeps landing on `medium` → `ask`. Choose **Approve + Add R
 
 ## Configuration
 
-`ai-approval.json` is read from the global agent directory (`~/.pi/agent/`) and, for trusted projects, from `.pi/ai-approval.json` in the project. Project settings can only make the policy stricter; they cannot weaken it. If neither file exists, the extension warns on startup and suggests running `/ai-approval init` to create one; built-in defaults stay active until then.
+The standard global configuration file is `~/.pi/agent/pi-ai-approval.json`. If it is absent, the extension reads `~/.pi/agent/ai-approval.json` instead. If both exist, the extension warns and reads only `pi-ai-approval.json`. It does not rename either file.
+
+For trusted projects, the project configuration is still `.pi/ai-approval.json`. Project settings can only make the policy stricter; they cannot weaken it. If neither a global nor a project configuration exists, the extension warns on startup and suggests running `/ai-approval init` to create one; built-in defaults stay active until then.
 
 ```json
 {

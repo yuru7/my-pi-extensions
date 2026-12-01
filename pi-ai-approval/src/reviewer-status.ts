@@ -3,6 +3,7 @@ import type {
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import {
+	CONFIG_FILE_NAME,
 	CURRENT_MODEL_SETTING,
 	DEFAULT_REVIEWER_THINKING_LEVEL,
 	loadApprovalConfig,
@@ -74,7 +75,7 @@ export function syncReviewerRuntimeHealth(
 		!config.projectConfigPresent
 	) {
 		ctx.ui.notify(
-			"AI Approval configuration was not found. Built-in defaults are active. Run /ai-approval init to create ai-approval.json.",
+			`AI Approval configuration was not found. Built-in defaults are active. Run /ai-approval init to create ${CONFIG_FILE_NAME} (global) or a project configuration.`,
 			"warning",
 		);
 	}
@@ -269,7 +270,7 @@ export async function showApprovalConfiguration(
 			`Ask timeout: ${config.askTimeoutSeconds === null ? "none" : `${config.askTimeoutSeconds}s`} (${config.askTimeoutSource})`,
 			`Assessment language: ${config.assessmentLanguage} (${config.assessmentLanguageSource})`,
 			`Policy: ${config.policy ? `customized (${config.policySources.join(" + ")})` : "default"}`,
-			`Global config: ${config.globalConfigPresent ? "present" : "absent"} · ${config.globalPath}`,
+			`Global config: ${config.globalConfigPresent ? "present" : "absent"} · ${config.globalConfigPath}`,
 			`Project config: ${projectConfigStatus} · ${config.projectPath}`,
 			config.warnings.length > 0
 				? `Configuration: ${config.warnings.length} warning(s); invalid entries ignored, remaining valid settings and defaults active.`

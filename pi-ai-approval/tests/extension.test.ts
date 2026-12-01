@@ -1445,7 +1445,7 @@ test("reports lifecycle health without writing footer status", async () => {
 	}
 });
 
-test("warns on startup when no configuration file exists", async () => {
+test("reports missing and duplicate configuration files on startup", async () => {
 	const handlers = new Map<string, (event: unknown, ctx: never) => unknown>();
 	const commands = new Map<string, { handler: (args: string, ctx: never) => unknown }>();
 	aiApproval({
@@ -1499,7 +1499,7 @@ test("warns on startup when no configuration file exists", async () => {
 		await handlers.get("session_start")?.({}, makeCtx(missingProject, notices));
 		assert.match(notices.join("\n"), /\/ai-approval init/);
 
-		// Global config present: no startup suggestion.
+		// A legacy global config still counts as present.
 		const globalRoot = mkdtempSync(join(tmpdir(), "ai-approval-global-"));
 		const globalAgentDir = join(globalRoot, "agent");
 		const globalProject = join(globalRoot, "project");
@@ -1509,6 +1509,16 @@ test("warns on startup when no configuration file exists", async () => {
 		process.env.PI_CODING_AGENT_DIR = globalAgentDir;
 		notices = [];
 		await handlers.get("session_start")?.({}, makeCtx(globalProject, notices));
+		assert.doesNotMatch(notices.join("\n"), /\/ai-approval init/);
+
+		assert.doesNotMatch(notices.join("\n"), /the legacy file is ignored/);
+
+		// Both global filenames exist: warn that only the standard one is used.
+		writeFileSync(join(globalAgentDir, "pi-ai-approval.json"), JSON.stringify({}));
+		notices = [];
+		await handlers.get("session_start")?.({}, makeCtx(globalProject, notices));
+		assert.match(notices.join("\n"), /AI Approval configuration warning:/);
+		assert.match(notices.join("\n"), /Using .*\/pi-ai-approval\.json; the legacy file is ignored/);
 		assert.doesNotMatch(notices.join("\n"), /\/ai-approval init/);
 
 		// Project config present: no startup suggestion.
@@ -1851,7 +1861,7 @@ test("warns and continues when configuration entries are unsupported", async () 
 	try {
 		await handlers.get("session_start")?.({}, ctx);
 		assert.equal(statuses.length, 0);
-		assert.match(notices.join("\n"), /Invalid entries were ignored/);
+		assert.match(notices.join("\n"), /AI Approval configuration warning:/);
 		assert.match(notices.join("\n"), /review\.pwsh\.command/);
 		assert.match(notices.join("\n"), /review\.pwsh-start-job\.command/);
 
@@ -2785,6 +2795,22 @@ test("/ai-approval init writes defaults and confirms overwrites", async () => {
 			JSON.parse(readFileSync(projectPath, "utf8")),
 			buildDefaultConfigFile(),
 		);
+
+		// Global init uses the standard filename without overwriting the legacy one.
+		mkdirSync(agentDir);
+		const legacyPath = join(agentDir, "ai-approval.json");
+		const legacyContent = JSON.stringify({ primaryModel: "custom/legacy" });
+		writeFileSync(legacyPath, legacyContent);
+		script = [(options) => {
+			assert.match(options[1], /pi-ai-approval\.json.*takes precedence over the existing legacy file/);
+			return options[1];
+		}];
+		await command.handler("init", ctx);
+		assert.deepEqual(
+			JSON.parse(readFileSync(join(agentDir, "pi-ai-approval.json"), "utf8")),
+			buildDefaultConfigFile(),
+		);
+		assert.equal(readFileSync(legacyPath, "utf8"), legacyContent);
 		assert.match(notices.join("\n"), /Default configuration written to /);
 	} finally {
 		if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;

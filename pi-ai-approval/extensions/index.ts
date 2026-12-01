@@ -173,7 +173,7 @@ export default function aiApproval(
 		configurationWarningKey = nextKey;
 		ctx.ui.notify(
 			[
-				"AI Approval configuration warning. Invalid entries were ignored; remaining valid settings and built-in defaults are active.",
+				"AI Approval configuration warning:",
 				...warnings,
 			].join("\n"),
 			"warning",
@@ -295,6 +295,9 @@ export default function aiApproval(
 			cwd: ctx.cwd,
 			projectTrusted: ctx.isProjectTrusted(),
 		});
+		const globalHint = config.globalConfigPath !== config.globalPath
+			? "  (takes precedence over the existing legacy file)"
+			: config.globalConfigPresent ? "  (exists)" : "";
 		const destinations = [
 			{
 				project: true,
@@ -304,7 +307,7 @@ export default function aiApproval(
 			{
 				project: false,
 				path: config.globalPath,
-				label: `Global: ${config.globalPath}${existsSync(config.globalPath) ? "  (exists)" : ""}`,
+				label: `Global: ${config.globalPath}${globalHint}`,
 			},
 		];
 		let choice: string | undefined;

@@ -267,6 +267,7 @@ test("narrows Pi private reads to known confidential data", () => {
 		"/home/test/.pi/agent/settings.json",
 		"/home/test/.pi/agent/models.json",
 		"/home/test/.pi/agent/ai-approval.json",
+		"/home/test/.pi/agent/pi-ai-approval.json",
 		"/home/test/.pi/agent/llm-provider-api-key",
 		"/home/test/.pi/agent/sessions/project/session.jsonl",
 		"/home/test/.pi/agent/delegates/jobs/job.json",
@@ -478,6 +479,9 @@ test("reviews sensitive paths inside the project", () => {
 });
 
 test("flags private mutation targets from a single resolved lookup", () => {
+	for (const name of ["ai-approval.json", "pi-ai-approval.json"]) {
+		assert.equal(classifyMutationPath(name, "/repo/project").sensitive, true, name);
+	}
 	const target = classifyMutationPath(".env", "/repo/project");
 	assert.equal(target.private, true);
 	assert.equal(target.sensitive, true);

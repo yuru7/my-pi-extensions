@@ -18,7 +18,8 @@ export const PRIMARY_THINKING_ENV = "PI_AI_APPROVAL_PRIMARY_THINKING_LEVEL";
 export const SECONDARY_THINKING_ENV = "PI_AI_APPROVAL_SECONDARY_THINKING_LEVEL";
 export const POLICY_ENV = "PI_AI_APPROVAL_POLICY";
 export const TIMEOUT_ENV = "PI_AI_APPROVAL_TIMEOUT_MS";
-export const CONFIG_FILE_NAME = "ai-approval.json";
+export const CONFIG_FILE_NAME = "pi-ai-approval.json";
+const LEGACY_CONFIG_FILE_NAME = "ai-approval.json";
 
 /**
  * Thinking effort for a reviewer channel. Mirrors Pi's ThinkingLevel plus
@@ -152,7 +153,10 @@ export interface ApprovalConfig {
 	askTimeoutSeconds: number | null;
 	policy?: string;
 	review: Record<string, ReviewLevel>;
+	/** Standard destination for /ai-approval init. */
 	globalPath: string;
+	/** Selected global configuration path (the legacy path if used). */
+	globalConfigPath: string;
 	projectPath: string;
 	globalConfigPresent: boolean;
 	projectConfigPresent: boolean;
@@ -183,8 +187,17 @@ export function loadApprovalConfig(
 	const agentDir = options.agentDir ?? getAgentDir();
 	const env = options.env ?? process.env;
 	const globalPath = join(agentDir, CONFIG_FILE_NAME);
-	const projectPath = join(options.cwd, CONFIG_DIR_NAME, CONFIG_FILE_NAME);
+	const legacyGlobalPath = join(agentDir, LEGACY_CONFIG_FILE_NAME);
+	const projectPath = join(options.cwd, CONFIG_DIR_NAME, LEGACY_CONFIG_FILE_NAME);
 	const warnings: string[] = [];
+	const hasStandardGlobalConfig = existsSync(globalPath);
+	const hasLegacyGlobalConfig = existsSync(legacyGlobalPath);
+	const globalConfigPath = !hasStandardGlobalConfig && hasLegacyGlobalConfig
+		? legacyGlobalPath
+		: globalPath;
+	if (hasStandardGlobalConfig && hasLegacyGlobalConfig) {
+		warnings.push(`Both ${globalPath} and ${legacyGlobalPath} exist. Using ${globalPath}; the legacy file is ignored.`);
+	}
 	if (
 		env[PRIMARY_MODEL_ENV] !== undefined &&
 		!isModelSettingString(env[PRIMARY_MODEL_ENV])
@@ -225,7 +238,7 @@ export function loadApprovalConfig(
 			`Invalid ${TIMEOUT_ENV}: expected an integer from 1000 to 300000.`,
 		);
 	}
-	const globalConfig = readConfigFile(globalPath, warnings);
+	const globalConfig = readConfigFile(globalConfigPath, warnings);
 	const projectConfig = options.projectTrusted
 		? readConfigFile(projectPath, warnings)
 		: {};
@@ -270,7 +283,7 @@ export function loadApprovalConfig(
 
 	const globalReview = parseReviewRules(
 		globalConfig.review,
-		globalPath,
+		globalConfigPath,
 		warnings,
 	);
 	const projectReview = parseReviewRules(
@@ -282,7 +295,7 @@ export function loadApprovalConfig(
 
 	const globalRiskActions = parseRiskActions(
 		globalConfig.riskActions,
-		globalPath,
+		globalConfigPath,
 		warnings,
 	);
 	const projectRiskActions = parseRiskActions(
@@ -318,8 +331,9 @@ export function loadApprovalConfig(
 		assessmentLanguage: assessmentLanguage?.value ?? "auto",
 		assessmentLanguageSource: assessmentLanguage?.source ?? "default",
 		globalPath,
+		globalConfigPath,
 		projectPath,
-		globalConfigPresent: existsSync(globalPath),
+		globalConfigPresent: hasStandardGlobalConfig || hasLegacyGlobalConfig,
 		projectConfigPresent: existsSync(projectPath),
 		primaryModelSource: primaryModelValue?.source ?? "default",
 		secondaryModelSource: secondaryModelValue?.source ?? "default",

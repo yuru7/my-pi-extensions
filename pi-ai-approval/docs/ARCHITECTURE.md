@@ -35,7 +35,8 @@ pi-ai-approval/
   tests/                # node:test 群。src/*.test.ts に対応 + extension.test.ts
   docs/ARCHITECTURE.md  # このファイル
   AGENTS.md             # このファイルへのポインタ
-  ai-approval.json      # リポジトリ外の実行時設定（グローバル ~/.pi/agent/ + 信頼済み .pi/ プロジェクト）
+  pi-ai-approval.json   # グローバル実行時設定（~/.pi/agent/、旧名は ai-approval.json）
+  .pi/ai-approval.json  # 信頼済みプロジェクトの実行時設定
 ```
 
 ## 3. エントリポイント
@@ -133,6 +134,8 @@ ToolCall の間にある visible な thinking だけを current action reasoning
 ## 6. 設定の優先順位
 
 `loadApprovalConfig({ cwd, projectTrusted, agentDir, env })`:
+
+グローバルでは `pi-ai-approval.json` を優先し、新名がない場合のみ `ai-approval.json` を読む。両方ある場合は警告し、旧ファイルを無視する。信頼済みプロジェクトの `.pi/ai-approval.json` は変更しない。新旧のグローバル設定名はどちらもプライベート読み取り・センシティブ変更ルールの対象とする。
 
 - モデル・思考量・レビュアー期限（`primaryModel`、`secondaryModel`、`primaryThinkingLevel`、`secondaryThinkingLevel`、`timeoutMs`）:
   環境変数 > 信頼済みプロジェクトファイル > グローバルファイル > 組み込み既定値

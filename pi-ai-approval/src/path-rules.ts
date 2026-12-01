@@ -13,6 +13,7 @@ export const SENSITIVE_MUTATION_BASENAMES = [
 	"known_hosts",
 	"config.toml",
 	"settings.json",
+	"pi-ai-approval.json",
 	"ai-approval.json",
 	"approval-guardian.json",
 	"package.json",
@@ -169,6 +170,7 @@ export const PI_PRIVATE_ROOT_FILES = [
 
 export const PI_PRIVATE_AGENT_FILES = [
 	"auth.json",
+	"pi-ai-approval.json",
 	"ai-approval.json",
 	"approval-guardian.json",
 	"models-store.json",
