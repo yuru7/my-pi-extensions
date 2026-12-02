@@ -65,10 +65,10 @@ Bash は通常、コマンドごとの固有リスクと操作間の相互作用
 | スコープ | 保存先 |
 | --- | --- |
 | Session | セッション内のメモリ |
-| Project | Git リポジトリのルート（Git 外では現在のディレクトリ）の `.pi/pi-ai-approval.json` |
+| Project | Pi セッションの作業ディレクトリにある `.pi/pi-ai-approval.json` |
 | Global | `~/.pi/agent/pi-ai-approval.json`（または Pi の設定ディレクトリ） |
 
-3 スコープのルールを併用します。`/ai-approval bypass-rules` で一覧表示、追加、編集、削除ができます。自然言語セッションルールと旧管理コマンドは廃止し、自動移行はありません。
+3 スコープのルールを併用します。Project のルールは親ディレクトリから引き継ぎません。`/ai-approval bypass-rules` で一覧表示、追加、編集、削除ができます。自然言語セッションルールと旧管理コマンドは廃止し、自動移行はありません。
 
 設定の `bypassCommands` にパターンの配列を記述できます。`bypassCandidatesAskOnly` は既定で `true` です。`false` にすると、確認が必要な呼び出しに含まれる `allow` のコマンドも候補にできます。Project の値が Global に優先します。不正なルールがあるスコープは無効になり、通常のレビューは継続します。従来の承認ポリシーのプロジェクト設定は引き続き、信頼済みプロジェクトの `.pi/ai-approval.json` に記述します。
 

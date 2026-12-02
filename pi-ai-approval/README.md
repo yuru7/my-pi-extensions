@@ -65,10 +65,10 @@ When a reviewed command has a validated suggestion, choose **Approve & Bypass** 
 | Scope | Storage |
 | --- | --- |
 | Session | In memory, until the Pi session resets |
-| Project | `.pi/pi-ai-approval.json` at the Git repository root (or the current directory outside Git) |
+| Project | `.pi/pi-ai-approval.json` in the Pi session's working directory |
 | Global | `~/.pi/agent/pi-ai-approval.json` (or the configured Pi agent directory) |
 
-The three scopes are combined. Use `/ai-approval bypass-rules` to list rules, add or edit lines, remove individual rules, or clear a scope after confirmation. This replaces `/ai-approval session-rules`; natural-language rules are no longer supported and are not migrated.
+The three scopes are combined. Project rules are not inherited from parent directories. Use `/ai-approval bypass-rules` to list rules, add or edit lines, remove individual rules, or clear a scope after confirmation. This replaces `/ai-approval session-rules`; natural-language rules are no longer supported and are not migrated.
 
 ```json
 {

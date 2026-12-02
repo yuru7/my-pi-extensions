@@ -28,23 +28,41 @@ function fixture(t: TestContext) {
 	return { root, cwd, agent, store: new BypassStore(agent) };
 }
 
-test("loads the union, honors project ask-only, shares Git subdirectory rules and isolates sessions/projects", (t) => {
-	const { root, cwd, agent, store } = fixture(t);
+test("combines session and global rules with only the current directory's project rules", (t) => {
+	const { cwd, agent, store } = fixture(t);
+	const child = join(cwd, "subdir");
+	const sibling = join(cwd, "another");
 	store.append("Session", cwd, ["git status *"]);
 	store.append("Global", cwd, ["git status *", "git 'diff' *"]);
-	const path = store.location("Project", cwd);
+	const parentPath = join(cwd, ".pi", "pi-ai-approval.json");
+	const parentConfig = JSON.stringify({
+		bypassCandidatesAskOnly: false,
+		bypassCommands: ["pnpm build"],
+	});
+	mkdirSync(dirname(parentPath), { recursive: true });
+	writeFileSync(parentPath, parentConfig);
+	mkdirSync(sibling);
+	assert.deepEqual(store.read("Project", sibling), []);
+	assert.equal(store.load(sibling).askOnly, true);
+	assert.deepEqual(
+		store.load(sibling).patterns.map((p) => p.text),
+		["git status *", "git diff *"],
+	);
+
+	const path = join(child, ".pi", "pi-ai-approval.json");
+	assert.equal(store.location("Project", child), path);
 	mkdirSync(dirname(path), { recursive: true });
 	writeFileSync(
 		path,
 		JSON.stringify({ bypassCandidatesAskOnly: false, other: { data: true } }),
 	);
-	store.append("Project", join(cwd, "subdir"), ["pnpm test *"]);
+	store.append("Project", child, ["pnpm test *"]);
 	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), {
 		bypassCandidatesAskOnly: false,
 		other: { data: true },
 		bypassCommands: ["pnpm test *"],
 	});
-	const loaded = store.load(join(cwd, "another"));
+	const loaded = store.load(child);
 	assert.equal(loaded.askOnly, false);
 	assert.deepEqual(loaded.warnings, []);
 	assert.deepEqual(
@@ -52,10 +70,17 @@ test("loads the union, honors project ask-only, shares Git subdirectory rules an
 		["git status *", "git diff *", "pnpm test *"],
 	);
 	assert.equal(new BypassStore(agent).read("Session", cwd).length, 0);
-	assert.equal(store.load(join(root, "other")).patterns.length, 2);
+	assert.equal(readFileSync(parentPath, "utf8"), parentConfig);
+	assert.deepEqual(
+		store.load(cwd).patterns.map((p) => p.text),
+		["git status *", "git diff *", "pnpm build"],
+	);
+	assert.deepEqual(store.read("Project", sibling), []);
 	store.clear();
 	assert.equal(store.read("Session", cwd).length, 0);
-	assert.equal(store.read("Project", cwd).length, 1);
+	assert.deepEqual(store.read("Project", child).map((p) => p.text), [
+		"pnpm test *",
+	]);
 });
 
 test("the first Global rule preserves settings in the active legacy file", (t) => {

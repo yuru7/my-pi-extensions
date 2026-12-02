@@ -17,13 +17,6 @@ import { CONFIG_FILE_NAME, LEGACY_CONFIG_FILE_NAME } from "./config.ts";
 export const BYPASS_SCOPES = ["Session", "Project", "Global"] as const;
 export type BypassScope = (typeof BYPASS_SCOPES)[number];
 
-function projectRoot(cwd: string): string {
-	for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-		if (existsSync(join(dir, ".git"))) return dir;
-		if (dirname(dir) === dir) return resolve(cwd);
-	}
-}
-
 function readFile(path: string): {
 	raw: string | undefined;
 	config: Record<string, unknown>;
@@ -89,7 +82,7 @@ export class BypassStore {
 	private path(scope: Exclude<BypassScope, "Session">, cwd: string): string {
 		return scope === "Global"
 			? join(this.agentDir ?? getAgentDir(), CONFIG_FILE_NAME)
-			: join(projectRoot(cwd), CONFIG_DIR_NAME, CONFIG_FILE_NAME);
+			: join(resolve(cwd), CONFIG_DIR_NAME, CONFIG_FILE_NAME);
 	}
 
 	read(scope: BypassScope, cwd: string): BypassPattern[] {

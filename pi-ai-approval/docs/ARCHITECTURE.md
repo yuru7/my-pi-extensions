@@ -24,7 +24,7 @@
 
 ## スコープと保存
 
-`bypass-store.ts` は Session（メモリ、Pi のセッション開始・終了で消去）、Project（Git ルートまたは現在のディレクトリの `.pi/pi-ai-approval.json`）、Global（Pi エージェントディレクトリの `pi-ai-approval.json`）の和集合を読み込む。Project の Bypass 専用設定は追加確認なしで信頼する。従来の承認ポリシー用 Project 設定 `.pi/ai-approval.json` の信頼判定・厳格化のみのマージや、新旧 Global 名の優先順位は `config.ts` の従来仕様のまま。標準 Global ファイルが未作成の場合、初回保存では有効な旧 Global 設定を新ファイルへ引き継ぎ、旧ファイルを変更しない。
+`bypass-store.ts` は Session（メモリ、Pi のセッション開始・終了で消去）、Project（Pi セッションの作業ディレクトリの `.pi/pi-ai-approval.json`）、Global（Pi エージェントディレクトリの `pi-ai-approval.json`）の和集合を読み込む。Project の設定は親ディレクトリを探索しない。Project の Bypass 専用設定は追加確認なしで信頼する。従来の承認ポリシー用 Project 設定 `.pi/ai-approval.json` の信頼判定・厳格化のみのマージや、新旧 Global 名の優先順位は `config.ts` の従来仕様のまま。標準 Global ファイルが未作成の場合、初回保存では有効な旧 Global 設定を新ファイルへ引き継ぎ、旧ファイルを変更しない。
 
 永続 Bypass ルールの更新はスコープ別の排他ロックを取り、最新のファイルの他の設定を保持したまま、全件検証・正規化後に同一ディレクトリでアトミックに置き換える。管理 UI は編集中のルール集合が変わっていたら上書きしない。ロックを使用しない外部エディターの読み込み直後の変更までは排他できない。破損スコープのルールは無効にし、警告して他のスコープとレビューを維持する。
 
