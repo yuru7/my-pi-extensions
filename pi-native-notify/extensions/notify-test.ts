@@ -1,8 +1,13 @@
 import { spawn } from "node:child_process";
 import type { NotifyConfig } from "./config.ts";
-import type { NotifyBackend, NotifyEnvironment } from "./environment.ts";
+import {
+  detectEnvironment,
+  type NotifyBackend,
+  type NotifyEnvironment,
+} from "./environment.ts";
 import {
   planNotify,
+  sendTerminalBell,
   type CommandInvocation,
   type Notification,
   type NotifyOptions,
@@ -17,7 +22,10 @@ export const NOTIFY_TEST_ENTRY_TYPE = "pi-native-notify-test";
 
 export const TEST_SPAWN_TIMEOUT_MS = 15_000;
 
-const BACKEND_LABEL: Record<NotifyBackend, string> = {
+type NotifyTestBackend = NotifyBackend | "bell";
+
+const BACKEND_LABEL: Record<NotifyTestBackend, string> = {
+  bell: "Terminal bell (BEL, ASCII 0x07)",
   windows: "Windows toast (PowerShell)",
   linux: "notify-send",
   macos: "osascript display notification",
@@ -26,7 +34,7 @@ const BACKEND_LABEL: Record<NotifyBackend, string> = {
 export interface NotifyTestResult {
   environment: NotifyEnvironment;
   platform: NodeJS.Platform;
-  backend: NotifyBackend | null;
+  backend: NotifyTestBackend | null;
   invocation: CommandInvocation | null;
   powershellPath?: string;
   wslDistro?: string;
@@ -37,6 +45,7 @@ export interface NotifyTestResult {
 export interface NotifyTestOptions {
   powershellPath?: string;
   probe?: NotifyOptions["probe"];
+  bellOutput?: NotifyOptions["bellOutput"];
   wait?: (invocation: CommandInvocation) => Promise<{ error?: string }>;
 }
 
@@ -117,10 +126,14 @@ export async function runNotifyTest(
     env: process.env,
   };
   const powershellPath = config.powershellPath ?? options.powershellPath;
-  const plan = planNotify(TEST_NOTIFICATION, {
-    powershellPath,
-    probe,
-  });
+  const plan =
+    config.notificationMode === "bell"
+      ? {
+          environment: detectEnvironment(probe),
+          backend: "bell" as const,
+          invocation: null,
+        }
+      : planNotify(TEST_NOTIFICATION, { powershellPath, probe });
 
   const result: NotifyTestResult = {
     environment: plan.environment,
@@ -129,7 +142,7 @@ export async function runNotifyTest(
     invocation: plan.invocation,
     sent: false,
   };
-  if (config.powershellPath) {
+  if (plan.backend !== "bell" && config.powershellPath) {
     result.powershellPath = config.powershellPath;
   }
   const wslDistro = probe.env.WSL_DISTRO_NAME;
@@ -137,18 +150,18 @@ export async function runNotifyTest(
     result.wslDistro = wslDistro;
   }
 
-  if (plan.invocation === null) {
-    return result;
-  }
-
   try {
-    const wait = options.wait ?? spawnAndWait;
-    const waited = await wait(plan.invocation);
-    if (waited.error) {
-      result.error = waited.error;
-      return result;
+    if (plan.backend === "bell") {
+      result.sent = await sendTerminalBell(options.bellOutput);
+    } else if (plan.invocation !== null) {
+      const wait = options.wait ?? spawnAndWait;
+      const waited = await wait(plan.invocation);
+      if (waited.error) {
+        result.error = waited.error;
+      } else {
+        result.sent = true;
+      }
     }
-    result.sent = true;
   } catch (error) {
     result.error = error instanceof Error ? error.message : String(error);
   }
@@ -197,7 +210,11 @@ export function formatNotifyTestReport(result: NotifyTestResult): string[] {
   } else if (result.sent) {
     lines.push("result: sent");
   } else {
-    lines.push("result: skipped");
+    lines.push(
+      result.backend === "bell"
+        ? "result: skipped (stdout is not a terminal)"
+        : "result: skipped",
+    );
   }
 
   return lines;

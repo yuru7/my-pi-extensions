@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import type { NotificationMode } from "./config.ts";
 import {
   detectEnvironment,
   selectBackend,
@@ -20,7 +21,14 @@ export interface CommandInvocation {
   args: string[];
 }
 
+export interface BellOutput {
+  readonly isTTY?: boolean;
+  write(data: string, callback: (error?: Error | null) => void): unknown;
+}
+
 export interface NotifyOptions {
+  notificationMode?: NotificationMode;
+  bellOutput?: BellOutput;
   powershellPath?: string;
   probe?: EnvironmentProbe;
   spawn?: (invocation: CommandInvocation) => void;
@@ -169,11 +177,29 @@ export function buildNotifyInvocation(
   return planNotify(notification, options).invocation;
 }
 
+export async function sendTerminalBell(
+  output: BellOutput = process.stdout,
+): Promise<boolean> {
+  if (!output.isTTY) {
+    return false;
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    output.write("\x07", (error) => (error ? reject(error) : resolve()));
+  });
+  return true;
+}
+
 export async function notify(
   notification: Notification,
   options: NotifyOptions = {},
 ): Promise<void> {
   try {
+    if (options.notificationMode === "bell") {
+      await sendTerminalBell(options.bellOutput);
+      return;
+    }
+
     const invocation = buildNotifyInvocation(notification, options);
     if (invocation === null) {
       return;

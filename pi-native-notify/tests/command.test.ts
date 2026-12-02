@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, test } from "node:test";
+import { loadConfig, saveConfig } from "../extensions/config.ts";
 import factory from "../extensions/index.ts";
 import { NOTIFY_TEST_ENTRY_TYPE } from "../extensions/notify-test.ts";
 
@@ -52,11 +56,11 @@ describe("/notify-settings", () => {
     assert.equal(pi.entryRenderers.has(NOTIFY_TEST_ENTRY_TYPE), true);
     assert.equal(
       pi.commands.get("notify-settings")?.description,
-      "Set the native notification threshold",
+      "Set the notification method or threshold",
     );
     assert.equal(
       pi.commands.get("notify-test")?.description,
-      "Send a test native notification and show detection details",
+      "Send a test notification and show detection details",
     );
   });
 
@@ -70,6 +74,7 @@ describe("/notify-settings", () => {
     const ctx = {
       hasUI: true,
       ui: {
+        select: async (_title: string, options: string[]) => options[1],
         input: async () => undefined,
         notify: (message: string, level: string) => {
           notifications.push([message, level]);
@@ -85,6 +90,58 @@ describe("/notify-settings", () => {
     assert.equal(notifications.length, 1);
     assert.equal(notifications[0]?.[1], "error");
     assert.match(notifications[0]?.[0] ?? "", /Invalid/);
+  });
+
+  test("BEL と OS 通知を切り替え、他の設定を保持する", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "pi-native-notify-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const configPath = join(dir, "notify-settings.json");
+    const original = { thresholdSeconds: 12, powershellPath: "powershell.exe" };
+    saveConfig(original, configPath);
+
+    const pi = createFakePi();
+    factory(pi as never, {
+      configPath,
+      runNotifyTest: async (config) => {
+        assert.deepEqual(config, { ...original, notificationMode: "bell" });
+        return {
+          environment: "linux",
+          platform: "linux",
+          backend: "bell",
+          invocation: null,
+          sent: true,
+        };
+      },
+    });
+    const handler = pi.commands.get("notify-settings")?.handler;
+    const testHandler = pi.commands.get("notify-test")?.handler;
+    assert.ok(handler);
+    assert.ok(testHandler);
+
+    const notifications: string[] = [];
+    let selection: number | undefined;
+    const ctx = {
+      hasUI: true,
+      ui: {
+        select: async (title: string, options: string[]) =>
+          title === "Notify Settings" ? options[0] : options[selection ?? -1],
+        notify: (message: string) => notifications.push(message),
+      },
+    };
+
+    await handler("", ctx as never);
+    assert.deepEqual(loadConfig(configPath), original);
+    assert.deepEqual(notifications, []);
+
+    selection = 1;
+    await handler("", ctx as never);
+    assert.deepEqual(loadConfig(configPath), { ...original, notificationMode: "bell" });
+    await testHandler("", ctx as never);
+    assert.match(notifications.at(-1) ?? "", /Test BEL sent/);
+
+    selection = 0;
+    await handler("", ctx as never);
+    assert.deepEqual(loadConfig(configPath), { ...original, notificationMode: "native" });
   });
 
   test("session_start でフォーカス追跡を開始し shutdown で停止する", async () => {
@@ -143,9 +200,9 @@ describe("/notify-settings", () => {
     await handler("", {
       hasUI: false,
       ui: {
-        input: async () => {
+        select: async () => {
           called = true;
-          return "1";
+          return undefined;
         },
         notify: () => {},
       },

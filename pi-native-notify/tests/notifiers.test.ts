@@ -92,6 +92,31 @@ describe("windows notifier", () => {
   });
 });
 
+describe("terminal bell notifier", () => {
+  test("TTY のときだけ BEL を出力し、OS コマンドは起動しない", async () => {
+    for (const isTTY of [true, false]) {
+      const writes: string[] = [];
+      let spawned = false;
+      await notify({ title: "Done - Pi", message: "Task completed" }, {
+        notificationMode: "bell",
+        probe: { platform: "darwin", env: {} },
+        bellOutput: {
+          isTTY,
+          write: (data, callback) => {
+            writes.push(data);
+            callback();
+          },
+        },
+        spawn: () => {
+          spawned = true;
+        },
+      });
+      assert.deepEqual(writes, isTTY ? ["\x07"] : []);
+      assert.equal(spawned, false);
+    }
+  });
+});
+
 describe("linux notifier", () => {
   test("notify-send に title/message を引数として渡す", () => {
     const invocation = buildLinuxNotifyInvocation(injection);

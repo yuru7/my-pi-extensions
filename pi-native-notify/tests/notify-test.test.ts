@@ -83,6 +83,67 @@ describe("formatNotifyTestReport", () => {
 });
 
 describe("runNotifyTest", () => {
+  test("OS 非対応環境でも BEL を出力し、外部コマンドは起動しない", async () => {
+    const writes: string[] = [];
+    const result = await runNotifyTest(
+      { thresholdSeconds: 30, notificationMode: "bell" },
+      {
+        probe: { platform: "freebsd", env: {} },
+        bellOutput: {
+          isTTY: true,
+          write: (data, callback) => {
+            writes.push(data);
+            callback();
+          },
+        },
+        wait: async () => assert.fail("unexpected native command"),
+      },
+    );
+
+    assert.deepEqual(writes, ["\x07"]);
+    assert.equal(result.backend, "bell");
+    assert.equal(result.invocation, null);
+    assert.equal(result.sent, true);
+    assert.deepEqual(formatNotifyTestReport(result), [
+      "pi-native-notify test",
+      "environment: unsupported",
+      "platform: freebsd",
+      "backend: Terminal bell (BEL, ASCII 0x07)",
+      "result: sent",
+    ]);
+  });
+
+  test("非 TTY では BEL を書き込まずスキップする", async () => {
+    const result = await runNotifyTest(
+      { thresholdSeconds: 30, notificationMode: "bell" },
+      {
+        probe: { platform: "darwin", env: {} },
+        bellOutput: { isTTY: false, write: () => assert.fail("unexpected write") },
+        wait: async () => assert.fail("unexpected native command"),
+      },
+    );
+
+    assert.equal(result.sent, false);
+    assert.equal(result.error, undefined);
+    assert.equal(formatNotifyTestReport(result).at(-1), "result: skipped (stdout is not a terminal)");
+  });
+
+  test("BEL の書き込みエラーを報告する", async () => {
+    const result = await runNotifyTest(
+      { thresholdSeconds: 30, notificationMode: "bell" },
+      {
+        probe: { platform: "darwin", env: {} },
+        bellOutput: {
+          isTTY: true,
+          write: (_data, callback) => callback(new Error("write failed")),
+        },
+      },
+    );
+
+    assert.equal(result.sent, false);
+    assert.equal(result.error, "write failed");
+  });
+
   test("WSL では Windows バックエンドで送信する", async () => {
     const invoked: string[] = [];
     const result = await runNotifyTest(

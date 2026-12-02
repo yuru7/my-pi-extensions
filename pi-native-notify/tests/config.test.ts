@@ -63,6 +63,16 @@ describe("parseConfig", () => {
     assert.deepEqual(parseConfig({ thresholdSeconds: "30" }), DEFAULT_CONFIG);
   });
 
+  test("通知方式は native と bell のみを受け入れる", () => {
+    assert.deepEqual(parseConfig({ notificationMode: "other" }), DEFAULT_CONFIG);
+    for (const mode of ["native", "bell"]) {
+      assert.deepEqual(parseConfig({ notificationMode: mode }), {
+        ...DEFAULT_CONFIG,
+        notificationMode: mode,
+      });
+    }
+  });
+
   test("0 は有効な閾値として残す", () => {
     assert.deepEqual(parseConfig({ thresholdSeconds: 0 }), {
       thresholdSeconds: 0,

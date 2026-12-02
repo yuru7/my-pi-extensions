@@ -1,6 +1,6 @@
 # pi-native-notify
 
-A Pi extension that sends a native OS notification when a long-running task completes or when Pi waits for your input.
+A Pi extension that sends a native OS notification or a terminal bell (BEL) when a long-running task completes or when Pi waits for your input.
 
 Repository: [yuru7/my-pi-extensions](https://github.com/yuru7/my-pi-extensions)
 
@@ -17,7 +17,7 @@ Waiting for input is detected with `ui_prompt_start`, which Pi fires around bloc
 - Other extensions' prompts, such as a question tool, notify in the same way
 - The time threshold does not apply. A request for a decision notifies as soon as it appears
 
-## Supported platforms
+## Supported platforms (OS notifications)
 
 | Environment | Notification method |
 | --- | --- |
@@ -31,6 +31,8 @@ The OS is detected automatically. WSL is treated separately from regular Linux a
 ## Requirements
 
 Pi 0.84.4 or later is required for waiting-for-input notifications. On older versions only completion notifications are sent.
+
+Terminal bell mode only requires a terminal on standard output. It does not use the OS notification commands below.
 
 ### Windows / WSL
 
@@ -60,21 +62,22 @@ After installing, restart Pi or run `/reload`. Because the package includes the 
 
 After `/reload`, keep using Pi as usual. Notifications are sent automatically when a run settles, and when Pi waits for your input while the terminal is unfocused — no extra command is required.
 
-Confirm that your environment can deliver a native notification:
+Test your current notification method:
 
 ```text
 /notify-test
 ```
 
-This sends a native notification immediately (the time threshold is ignored). Pi also shows diagnostic details in the chat: detected environment, notification backend, and the command that was used. The details are not sent to the model.
+This tests the selected method immediately, regardless of focus or elapsed time. Pi shows the detected environment and notification backend in the chat, plus the command used for OS notifications. The details are not sent to the model.
 
-To change the "notify even while focused" threshold (default 30 seconds):
+To change the notification method or the threshold:
 
 ```text
 /notify-settings
 ```
 
-The current number of seconds is shown, and you can enter a new value. `0` is valid and notifies on every `agent_settled`. Invalid values are rejected and the existing setting is left unchanged.
+- **Notification method:** Choose **OS notification** (default) or **Terminal bell (BEL)**. BEL writes a single ASCII `0x07` byte to the terminal instead of sending an OS notification. The terminal or multiplexer decides whether it produces a sound, a visual alert, or neither. No byte is written if standard output is not a terminal.
+- **Threshold:** Change how long a run must take to notify while focused (default 30 seconds). `0` notifies on every `agent_settled`. Invalid values leave the setting unchanged.
 
 ## Configuration
 
@@ -86,11 +89,12 @@ Config file:
 ~/.pi/agent/notify-settings.json
 ```
 
-Example:
+Example for terminal bell mode (`"native"` selects OS notifications and is the default):
 
 ```json
 {
-  "thresholdSeconds": 30
+  "thresholdSeconds": 30,
+  "notificationMode": "bell"
 }
 ```
 
@@ -103,9 +107,9 @@ To set the `powershell.exe` path explicitly on WSL:
 }
 ```
 
-Changes take effect immediately after save. The value is kept across Pi restarts.
+Changes made via `/notify-settings` take effect immediately and persist across Pi restarts. If you edit the file directly, run `/reload` or restart Pi.
 
-## Notification message
+## OS notification message
 
 - Completion: title `Done - Pi`, body is the target prompt (newlines are collapsed to spaces; truncated if longer than 50 characters. If unavailable, `Task completed`)
 - Waiting for input: title `Waiting - Pi`, and the body is the first line of the prompt title (50 characters max; `Waiting for your input` when the prompt has no title)
@@ -115,7 +119,7 @@ Changes take effect immediately after save. The value is kept across Pi restarts
 
 ### Debugging notifications
 
-Run `/notify-test`. If the OS notification does not appear, check the diagnostic details in Pi (environment, backend, command, and any error).
+Run `/notify-test` and check the reported backend and result. For OS notifications, the report also shows the command used.
 
 ### No notification on Windows
 
@@ -151,7 +155,7 @@ A Desktop Notification Service must also be running (GNOME / KDE / XFCE, and so 
 
 ### No notification sound
 
-This extension does not play its own sound. It respects the OS notification sound settings.
+In OS notification mode, check your OS notification sound settings. In BEL mode, check your terminal's bell settings and, if applicable, whether tmux forwards the bell. A successful `/notify-test` in BEL mode means the byte was written, not that the terminal played a sound.
 
 ### Config file is not saved
 

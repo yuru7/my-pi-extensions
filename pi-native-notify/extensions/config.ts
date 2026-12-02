@@ -9,8 +9,11 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+export type NotificationMode = "native" | "bell";
+
 export interface NotifyConfig {
   thresholdSeconds: number;
+  notificationMode?: NotificationMode;
   powershellPath?: string;
 }
 
@@ -51,6 +54,10 @@ export function parseConfig(raw: unknown): NotifyConfig {
       ? record.thresholdSeconds
       : DEFAULT_CONFIG.thresholdSeconds,
   };
+
+  if (record.notificationMode === "native" || record.notificationMode === "bell") {
+    config.notificationMode = record.notificationMode;
+  }
 
   if (typeof record.powershellPath === "string") {
     const powershellPath = record.powershellPath.trim();

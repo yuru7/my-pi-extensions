@@ -41,6 +41,7 @@ export interface NotifyRuntimeDeps {
 }
 
 export interface NotifyExtensionDeps {
+  configPath?: string;
   focusTracker?: FocusTracker;
   runNotifyTest?: (config: NotifyConfig) => Promise<NotifyTestResult>;
 }
@@ -73,10 +74,7 @@ export function createNotifyRuntime(deps: NotifyRuntimeDeps): NotifyRuntime {
   const send =
     deps.notify ??
     (async (title, message, config) => {
-      await notify(
-        { title, message },
-        { powershellPath: config.powershellPath },
-      );
+      await notify({ title, message }, config);
     });
 
   return {
@@ -144,7 +142,7 @@ export function createNotifyRuntime(deps: NotifyRuntimeDeps): NotifyRuntime {
 
 export default function (pi: ExtensionAPI, deps: NotifyExtensionDeps = {}) {
   const state = {
-    config: loadConfig(),
+    config: loadConfig(deps.configPath),
   };
   const focus = deps.focusTracker ?? createFocusTracker();
 
@@ -192,7 +190,7 @@ export default function (pi: ExtensionAPI, deps: NotifyExtensionDeps = {}) {
   pi.registerEntryRenderer(NOTIFY_TEST_ENTRY_TYPE, renderNotifyTestEntry);
 
   pi.registerCommand("notify-test", {
-    description: "Send a test native notification and show detection details",
+    description: "Send a test notification and show detection details",
     handler: async (_args, ctx) => {
       if (!ctx.hasUI) {
         return;
@@ -205,7 +203,9 @@ export default function (pi: ExtensionAPI, deps: NotifyExtensionDeps = {}) {
         } satisfies NotifyTestEntryData);
         if (result.sent) {
           ctx.ui.notify(
-            "Test notification sent. Check the OS notification.",
+            result.backend === "bell"
+              ? "Test BEL sent. Check your terminal's bell settings if nothing happened."
+              : "Test notification sent. Check the OS notification.",
             "info",
           );
           return;
@@ -214,7 +214,12 @@ export default function (pi: ExtensionAPI, deps: NotifyExtensionDeps = {}) {
           ctx.ui.notify(result.error, "error");
           return;
         }
-        ctx.ui.notify("No notification backend for this platform.", "warning");
+        ctx.ui.notify(
+          result.backend === "bell"
+            ? "Test BEL skipped: standard output is not a terminal."
+            : "No notification backend for this platform.",
+          "warning",
+        );
       } catch {
         ctx.ui.notify("Notification test failed.", "error");
       }
@@ -222,43 +227,65 @@ export default function (pi: ExtensionAPI, deps: NotifyExtensionDeps = {}) {
   });
 
   pi.registerCommand("notify-settings", {
-    description: "Set the native notification threshold",
+    description: "Set the notification method or threshold",
     handler: async (_args, ctx) => {
       if (!ctx.hasUI) {
         return;
       }
 
-      const current = state.config.thresholdSeconds;
-      const input = await ctx.ui.input(
-        `Notify Settings — threshold (current: ${current}s). Enter a new value in seconds`,
-        "Seconds (0 or greater; 0 notifies always)",
-      );
+      const { thresholdSeconds, notificationMode = "native" } = state.config;
+      const native = "OS notification";
+      const bell = "Terminal bell (BEL)";
+      const currentMode = notificationMode === "bell" ? bell : native;
+      const methodOption = `Notification method (${currentMode})`;
+      const thresholdOption = `Threshold (${thresholdSeconds}s)`;
+      const setting = await ctx.ui.select("Notify Settings", [
+        methodOption,
+        thresholdOption,
+      ]);
 
-      if (input === undefined) {
-        return;
-      }
-
-      const parsed = parseThresholdInput(input);
-      if (parsed === undefined) {
-        ctx.ui.notify(
-          "Invalid value. Enter a number of 0 or greater.",
-          "error",
+      const next = { ...state.config };
+      let confirmation: string;
+      if (setting === methodOption) {
+        const method = await ctx.ui.select(
+          `Notification method (current: ${currentMode})`,
+          [native, bell],
         );
+        if (method !== native && method !== bell) {
+          return;
+        }
+        next.notificationMode = method === bell ? "bell" : "native";
+        confirmation = `Notification method set to ${method}.`;
+      } else if (setting === thresholdOption) {
+        const input = await ctx.ui.input(
+          `Notify Settings — threshold (current: ${thresholdSeconds}s). Enter a new value in seconds`,
+          "Seconds (0 or greater; 0 notifies always)",
+        );
+        if (input === undefined) {
+          return;
+        }
+        const parsed = parseThresholdInput(input);
+        if (parsed === undefined) {
+          ctx.ui.notify(
+            "Invalid value. Enter a number of 0 or greater.",
+            "error",
+          );
+          return;
+        }
+        next.thresholdSeconds = parsed;
+        confirmation = `Notification threshold set to ${parsed} seconds.`;
+      } else {
         return;
       }
 
-      const next = {
-        ...state.config,
-        thresholdSeconds: parsed,
-      };
       try {
-        saveConfig(next);
+        saveConfig(next, deps.configPath);
       } catch {
         ctx.ui.notify("Could not save the config file.", "error");
         return;
       }
       state.config = next;
-      ctx.ui.notify(`Notification threshold set to ${parsed} seconds.`, "info");
+      ctx.ui.notify(confirmation, "info");
     },
   });
 }
