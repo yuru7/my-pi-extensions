@@ -71,8 +71,21 @@ test("normalizes literal argv patterns and only allows an independent final wild
 	);
 });
 
+test("skips review for a plain sequence of Bypass commands and fixed assignments", () => {
+	for (const command of [
+		"aws-safety run",
+		"AWSI=aws-safety; $AWSI run",
+		"AWSI=aws-safety; $AWSI run; $AWSI write-path",
+		"aws-safety run\naws-safety write-path",
+	]) {
+		const result = analyze(command);
+		assert.equal(result?.skip, true, command);
+		assert.deepEqual(result?.reviewIds, [], command);
+	}
+	assert.equal(analyze("AWSI=aws-safety")?.skip, false);
+});
+
 test("requires review for shell side effects and interactions even with Bypass", () => {
-	assert.equal(analyze("AWSI=aws-safety; $AWSI run")?.skip, true);
 	for (const [command, expected] of [
 		["aws-safety run > /etc/passwd", ["redirect"]],
 		['aws-safety run "$(cat data)"', ["subst", "cmd"]],
@@ -81,7 +94,8 @@ test("requires review for shell side effects and interactions even with Bypass",
 		['echo "$(aws-safety run)"', ["cmd", "subst"]],
 		["aws-safety run <(cat data)", ["process_subst", "cmd"]],
 		["aws-safety run && aws-safety run", ["conditional"]],
-		["aws-safety run; aws-safety run", []],
+		["aws-safety run | aws-safety write-path", ["pipe"]],
+		["aws-safety run; git status; aws-safety write-path", ["cmd"]],
 		["aws-safety run &", ["background"]],
 		["(aws-safety run)", ["subshell"]],
 		["{ aws-safety run; }", ["group"]],

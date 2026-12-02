@@ -134,7 +134,6 @@ export function analyzeShell(
 	const operations: Operation[] = [];
 	let nodes = 0;
 	let parses = 0;
-	let executed = 0;
 	const root = fresh();
 	const unsupported = (): never => {
 		throw new Error("Unsupported or limited Bash analysis");
@@ -397,7 +396,6 @@ export function analyzeShell(
 					}
 					break;
 				}
-				executed++;
 				const operation = add("cmd", parent);
 				const head = word(node.name, state, operation.id);
 				const argv = [head];
@@ -586,9 +584,13 @@ export function analyzeShell(
 			text,
 			reviewIds,
 			skip:
-				executed === 1 &&
-				reviewIds.length === 0 &&
-				operations.some((op) => op.bypassed && op.parent === 0),
+				operations.some((op) => op.bypassed) &&
+				operations.every(
+					(op) =>
+						op.parent === 0 &&
+						((op.kind === "cmd" && op.bypassed) ||
+							(op.kind === "assign" && op.structural)),
+				),
 		};
 	} catch {
 		return;

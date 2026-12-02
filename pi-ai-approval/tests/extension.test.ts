@@ -2306,7 +2306,7 @@ test(
 			assert.equal(harness.reviewCalls, 1);
 			const matching = call(
 				2,
-				"APPROVAL_FIXTURE_COMMAND=git; $APPROVAL_FIXTURE_COMMAND status",
+				"APPROVAL_FIXTURE_COMMAND=git; $APPROVAL_FIXTURE_COMMAND status; $APPROVAL_FIXTURE_COMMAND status --short",
 			);
 			assert.equal(await run(matching), undefined);
 			assert.equal(harness.reviewCalls, 1, "Bypass skips the reviewer");
