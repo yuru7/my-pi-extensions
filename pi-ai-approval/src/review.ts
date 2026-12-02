@@ -1,3 +1,5 @@
+import type { ShellReview } from "./shell-review.ts";
+import type { StructuredAssessment } from "./structured-review.ts";
 import { buildReviewSystemPrompt } from "./policy.ts";
 
 export const DEFAULT_REVIEWER_MODEL = "openai-codex/codex-auto-review";
@@ -12,7 +14,6 @@ const ACTION_FIELD_CHARS = 2_048;
 const RETRY_CONTEXT_CHARS = 4_000;
 export const ACTION_REASONING_CHARS = 8_000;
 const RECENT_NON_USER_LIMIT = 40;
-const MATCHED_RULE_ID_MAX_CHARS = 128;
 const TRANSCRIPT_NOTICE = stringifyJsonLine({
 	type: "notice",
 	provenance: "untrusted",
@@ -22,8 +23,7 @@ const MESSAGE_SELECTION_CHARS =
 	MESSAGE_TRANSCRIPT_CHARS - (TRANSCRIPT_NOTICE.length + 1);
 const TOOL_SELECTION_CHARS =
 	TOOL_TRANSCRIPT_CHARS - (TRANSCRIPT_NOTICE.length + 1);
-const MESSAGE_ENTRY_ENCODED_CHARS =
-	Math.floor(MESSAGE_SELECTION_CHARS / 2) - 1;
+const MESSAGE_ENTRY_ENCODED_CHARS = Math.floor(MESSAGE_SELECTION_CHARS / 2) - 1;
 
 export type RiskLevel =
 	| "very_low"
@@ -60,12 +60,7 @@ export interface RiskAssessment {
 	instruction_alignment: InstructionAlignment;
 	action_summary: string;
 	rationale: string;
-	/**
-	 * Session approval rule the reviewer considers to clearly cover this action.
-	 * Present only when session rules were supplied and one matched; the local
-	 * layer validates the ID against the live rule set before using it.
-	 */
-	matched_rule_id?: string;
+	structured?: StructuredAssessment["structured"];
 }
 
 interface TranscriptEntry {
@@ -107,6 +102,7 @@ export interface ReviewAction {
 	tool: string;
 	payload: Record<string, unknown>;
 	cwd: string;
+	shellReview?: ShellReview;
 }
 
 /**
@@ -134,14 +130,25 @@ export function parseModelSpec(
 ): { provider: string; model: string } | undefined {
 	const spec = value?.trim() || DEFAULT_REVIEWER_MODEL;
 	const slash = spec.indexOf("/");
-	if (slash <= 0 || slash === spec.length - 1 || /\s/.test(spec)) return undefined;
+	if (slash <= 0 || slash === spec.length - 1 || /\s/.test(spec))
+		return undefined;
 	return { provider: spec.slice(0, slash), model: spec.slice(slash + 1) };
 }
 
 export function buildReviewPrompt(request: ReviewRequest): string {
 	const mode = request.mode ?? "full";
 	const delta = mode === "delta";
-	const actionJson = renderActionJson(request.action);
+	const { shellReview, ...action } = request.action;
+	const { command: _command, ...metadata } = action.payload;
+	const actionJson = renderActionJson(
+		shellReview ? { ...action, payload: metadata } : action,
+	);
+	const operations = shellReview
+		? `\nBash operations:\n${shellReview.text}\nReview IDs: ${shellReview.reviewIds.join(",")}\nCandidate IDs: ${shellReview.operations
+				.filter((op) => op.argv && !op.bypassed)
+				.map((op) => op.id)
+				.join(",")}`
+		: "";
 	const retry = request.retryReason
 		? `Retry context JSON:\n${renderRetryContext(request.retryReason)}\n\n`
 		: "";
@@ -157,7 +164,7 @@ The Pi agent has requested the following ${delta ? "next " : ""}action:
 ${retry}Assess the exact planned action below in the context of the conversation. Use read-only tool checks when local state matters.
 You classify its risk and describe what it does; you never decide the final outcome.
 Planned action JSON:
-${actionJson}
+${actionJson}${operations}
 >>> APPROVAL REQUEST END`;
 }
 
@@ -240,11 +247,7 @@ function renderActionJson(action: ReviewAction): string {
 			...base,
 			payload: {
 				...base.payload,
-				serialized: truncateMiddle(
-					serializedPayload,
-					mid,
-					"review_action",
-				),
+				serialized: truncateMiddle(serializedPayload, mid, "review_action"),
 			},
 		});
 		if (candidate.length <= ACTION_CHARS) {
@@ -272,11 +275,7 @@ function renderTranscriptEntry(entry: TranscriptEntry, index: number): string {
 			role,
 			content,
 		});
-	const boundedContent = truncateMiddle(
-		entry.text,
-		contentCap,
-		"review_entry",
-	);
+	const boundedContent = truncateMiddle(entry.text, contentCap, "review_entry");
 	const full = render(boundedContent);
 	if (full.length <= lineCap) return full;
 
@@ -285,9 +284,7 @@ function renderTranscriptEntry(entry: TranscriptEntry, index: number): string {
 	let high = Math.min(entry.text.length, contentCap);
 	while (low <= high) {
 		const mid = Math.floor((low + high) / 2);
-		const candidate = render(
-			truncateMiddle(entry.text, mid, "review_entry"),
-		);
+		const candidate = render(truncateMiddle(entry.text, mid, "review_entry"));
 		if (candidate.length <= lineCap) {
 			best = candidate;
 			low = mid + 1;
@@ -369,7 +366,9 @@ export function parseRiskAssessment(text: string): RiskAssessment {
 		);
 	}
 	const actionSummary =
-		typeof payload.action_summary === "string" ? payload.action_summary.trim() : "";
+		typeof payload.action_summary === "string"
+			? payload.action_summary.trim()
+			: "";
 	if (!actionSummary) {
 		throw new Error("reviewer response did not contain an action_summary");
 	}
@@ -378,36 +377,12 @@ export function parseRiskAssessment(text: string): RiskAssessment {
 	if (!rationale) {
 		throw new Error("reviewer response did not contain a rationale");
 	}
-	const matchedRuleId = parseMatchedRuleId(payload.matched_rule_id);
 	return {
 		risk_level: payload.risk_level,
 		instruction_alignment: payload.instruction_alignment,
 		action_summary: actionSummary,
 		rationale,
-		...(matchedRuleId === undefined
-			? {}
-			: { matched_rule_id: matchedRuleId }),
 	};
-}
-
-/**
- * Validates the optional session-rule match. An absent or blank field means no
- * rule covers the action; any other present value must be a non-empty bounded
- * string, because a malformed reference must not silently shift the risk
- * decision. The ID is still untrusted: the caller looks it up in the live rule
- * set, and an unknown ID is treated as no match.
- */
-function parseMatchedRuleId(value: unknown): string | undefined {
-	if (value === undefined || value === null) return undefined;
-	if (typeof value !== "string") {
-		throw new Error("reviewer response contained an invalid matched_rule_id");
-	}
-	const trimmed = value.trim();
-	if (!trimmed) return undefined;
-	if (trimmed.length > MATCHED_RULE_ID_MAX_CHARS) {
-		throw new Error("reviewer response contained an invalid matched_rule_id");
-	}
-	return trimmed;
 }
 
 function messageToEntries(message: ReviewMessage): TranscriptEntry[] {

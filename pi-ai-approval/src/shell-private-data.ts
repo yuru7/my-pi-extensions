@@ -35,6 +35,22 @@ export function commandReferencesPrivateData(
 	return false;
 }
 
+/** Checks a resolved shell value without losing its argument boundary. */
+export function resolvedArgumentReferencesPrivateData(
+	value: string,
+	cwd: string,
+): boolean {
+	if (!value) return false;
+	const equals = value.startsWith("-") ? value.indexOf("=") : -1;
+	return (
+		classifyReadPath(value, cwd).private ||
+		(equals >= 0 &&
+			equals + 1 < value.length &&
+			classifyReadPath(value.slice(equals + 1), cwd).private) ||
+		commandReferencesPrivateData(value, cwd)
+	);
+}
+
 export function looksLikePrivateGlob(glob: string): boolean {
 	return pathPatternReferencesPrivateData(glob);
 }
@@ -135,7 +151,10 @@ function tokenValueCandidates(token: string): string[] {
 }
 
 function cleanShellToken(token: string): string {
-	return token.replace(/^[,:]+/, "").replace(/,+$/, "").trim();
+	return token
+		.replace(/^[,:]+/, "")
+		.replace(/,+$/, "")
+		.trim();
 }
 
 function looksLikeLiteralPath(token: string): boolean {
@@ -241,7 +260,7 @@ function compileShellGlobMatchers(pattern: string): RegExp[] {
 		let source = "^";
 		for (let index = 0; index < expanded.length; index++) {
 			const character = expanded[index];
-		if (character === "*") {
+			if (character === "*") {
 				source += ".*";
 			} else if (character === "?") {
 				source += ".";

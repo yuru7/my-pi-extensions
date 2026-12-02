@@ -235,9 +235,9 @@ export async function showApprovalConfiguration(
 					"Risk actions (risk level → local decision):",
 					...riskActionLines,
 					"very_high and critical cannot be configured to allow.",
-					"allow runs without confirmation; ask shows a Deny / Approve / Approve + Add Rule prompt (Deny is preselected); deny blocks.",
-					"Approve + Add Rule adds a memory-only rule for this session; a matched rule lowers an ask or deny classification by one level and the policy is applied again.",
-					"Run /ai-approval session-rules to view or change the rules.",
+					"allow runs without confirmation; ask offers Deny (preselected) and Approve once, plus Approve & Bypass when eligible; deny blocks.",
+					"Command Bypass skips the intrinsic risk assessment for explicitly trusted Bash commands.",
+					"Run /ai-approval bypass-rules to view or change the rules.",
 				]
 			: [
 					"Reviews configured shell, private-read/search, and sensitive/out-of-project mutation actions before execution.",
@@ -246,16 +246,20 @@ export async function showApprovalConfiguration(
 				];
 	const unavailableBeforeSelected =
 		selectedIndex > 0
-			? channels.slice(0, selectedIndex).map(
+			? channels
+					.slice(0, selectedIndex)
+					.map(
+						(channel) =>
+							`${reviewerChannelLabel(channel.role)} unavailable: ${issues.get(reviewerChannelIdentity(channel))}`,
+					)
+			: [];
+	const unavailableBackups = degradedFallback
+		? channels
+				.slice(1)
+				.map(
 					(channel) =>
 						`${reviewerChannelLabel(channel.role)} unavailable: ${issues.get(reviewerChannelIdentity(channel))}`,
 				)
-			: [];
-	const unavailableBackups = degradedFallback
-		? channels.slice(1).map(
-				(channel) =>
-					`${reviewerChannelLabel(channel.role)} unavailable: ${issues.get(reviewerChannelIdentity(channel))}`,
-			)
 		: [];
 	ctx.ui.notify(
 		[

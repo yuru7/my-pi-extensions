@@ -1,11 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_DIR_NAME, getAgentDir } from "@earendil-works/pi-coding-agent";
-import {
-	REVIEW_TIMEOUT_MS,
-	parseModelSpec,
-	type RiskLevel,
-} from "./review.ts";
+import { REVIEW_TIMEOUT_MS, parseModelSpec, type RiskLevel } from "./review.ts";
 
 /**
  * Special model setting meaning "use the current session model".
@@ -19,7 +15,7 @@ export const SECONDARY_THINKING_ENV = "PI_AI_APPROVAL_SECONDARY_THINKING_LEVEL";
 export const POLICY_ENV = "PI_AI_APPROVAL_POLICY";
 export const TIMEOUT_ENV = "PI_AI_APPROVAL_TIMEOUT_MS";
 export const CONFIG_FILE_NAME = "pi-ai-approval.json";
-const LEGACY_CONFIG_FILE_NAME = "ai-approval.json";
+export const LEGACY_CONFIG_FILE_NAME = "ai-approval.json";
 
 /**
  * Thinking effort for a reviewer channel. Mirrors Pi's ThinkingLevel plus
@@ -188,15 +184,22 @@ export function loadApprovalConfig(
 	const env = options.env ?? process.env;
 	const globalPath = join(agentDir, CONFIG_FILE_NAME);
 	const legacyGlobalPath = join(agentDir, LEGACY_CONFIG_FILE_NAME);
-	const projectPath = join(options.cwd, CONFIG_DIR_NAME, LEGACY_CONFIG_FILE_NAME);
+	const projectPath = join(
+		options.cwd,
+		CONFIG_DIR_NAME,
+		LEGACY_CONFIG_FILE_NAME,
+	);
 	const warnings: string[] = [];
 	const hasStandardGlobalConfig = existsSync(globalPath);
 	const hasLegacyGlobalConfig = existsSync(legacyGlobalPath);
-	const globalConfigPath = !hasStandardGlobalConfig && hasLegacyGlobalConfig
-		? legacyGlobalPath
-		: globalPath;
+	const globalConfigPath =
+		!hasStandardGlobalConfig && hasLegacyGlobalConfig
+			? legacyGlobalPath
+			: globalPath;
 	if (hasStandardGlobalConfig && hasLegacyGlobalConfig) {
-		warnings.push(`Both ${globalPath} and ${legacyGlobalPath} exist. Using ${globalPath}; the legacy file is ignored.`);
+		warnings.push(
+			`Both ${globalPath} and ${legacyGlobalPath} exist. Using ${globalPath}; the legacy file is ignored.`,
+		);
 	}
 	if (
 		env[PRIMARY_MODEL_ENV] !== undefined &&
@@ -420,10 +423,7 @@ function parseRiskActions(
 			continue;
 		}
 		if (level === "allow" || level === "ask" || level === "deny") {
-			if (
-				(key === "very_high" || key === "critical") &&
-				level === "allow"
-			) {
+			if ((key === "very_high" || key === "critical") && level === "allow") {
 				warnings.push(
 					`riskActions.${key} in ${path} cannot allow; using deny.`,
 				);
@@ -470,7 +470,10 @@ function validateConfigFile(
 			warnings.push(`Unknown top-level key ${key} in ${path}.`);
 		}
 	}
-	if (config.primaryModel !== undefined && !isModelSettingString(config.primaryModel)) {
+	if (
+		config.primaryModel !== undefined &&
+		!isModelSettingString(config.primaryModel)
+	) {
 		warnings.push(
 			`Invalid primaryModel in ${path}: expected provider/model-id or CURRENT.`,
 		);
@@ -570,7 +573,9 @@ function isModelSettingString(value: unknown): value is string {
 	if (typeof value !== "string") return false;
 	const trimmed = value.trim();
 	if (!trimmed) return false;
-	return trimmed === CURRENT_MODEL_SETTING || parseModelSpec(trimmed) !== undefined;
+	return (
+		trimmed === CURRENT_MODEL_SETTING || parseModelSpec(trimmed) !== undefined
+	);
 }
 
 function firstModelSettingWithSource(
@@ -584,7 +589,9 @@ function firstModelSettingWithSource(
 	return undefined;
 }
 
-function isThinkingSettingString(value: unknown): value is ReviewerThinkingSetting {
+function isThinkingSettingString(
+	value: unknown,
+): value is ReviewerThinkingSetting {
 	if (typeof value !== "string") return false;
 	const trimmed = value.trim();
 	if (!trimmed) return false;
@@ -658,7 +665,9 @@ function readAskTimeoutSeconds(
 
 function firstAskTimeoutWithSource(
 	...values: Array<[ApprovalConfig["askTimeoutSource"], unknown]>
-): { source: ApprovalConfig["askTimeoutSource"]; seconds: number | null } | undefined {
+):
+	| { source: ApprovalConfig["askTimeoutSource"]; seconds: number | null }
+	| undefined {
 	for (const [source, value] of values) {
 		const parsed = readAskTimeoutSeconds(value);
 		if (parsed === "absent" || parsed === "invalid") continue;

@@ -10,10 +10,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 // pi-lens-ignore: find-import-file-without-extension
 import type { ReviewerThinkingLevel } from "./config.ts";
-import {
-	REVIEW_MAX_ATTEMPTS,
-	type ReviewResult,
-} from "./gate.ts";
+import { REVIEW_MAX_ATTEMPTS, type ReviewResult } from "./gate.ts";
 import {
 	buildReviewPrompt,
 	buildReviewTranscript,
@@ -21,6 +18,7 @@ import {
 	type ReviewAction,
 	type ReviewMessage,
 } from "./review.ts";
+import { parseStructuredAssessment } from "./structured-review.ts";
 import {
 	DEFAULT_REVIEWER_TOOLS,
 	reviewerToolSessionOptions,
@@ -141,6 +139,7 @@ export class ReviewerSessionController {
 				prompt,
 				Math.max(1, deadline - Date.now()),
 				reviewSignal,
+				action,
 			);
 			if (attemptResult.kind === "assessed") {
 				this.cursor = messages.length;
@@ -191,7 +190,8 @@ export class ReviewerSessionController {
 	private async runAttempt(
 		prompt: string,
 		timeoutMs: number,
-		parentSignal?: AbortSignal,
+		parentSignal: AbortSignal,
+		action: ReviewAction,
 	): Promise<ReviewResult> {
 		const startup = await this.getSessionBeforeDeadline(
 			timeoutMs,
@@ -226,7 +226,9 @@ export class ReviewerSessionController {
 			};
 		}
 		try {
-			const assessment = parseRiskAssessment(assistant.text);
+			const assessment = action.shellReview
+				? parseStructuredAssessment(assistant.text, action.shellReview)
+				: parseRiskAssessment(assistant.text);
 			return { kind: "assessed", assessment };
 		} catch (error) {
 			return {
@@ -242,10 +244,7 @@ export class ReviewerSessionController {
 		parentSignal?: AbortSignal,
 	): Promise<
 		| { session: AgentSession; deadline: number }
-		| Extract<
-				ReviewResult,
-				{ kind: "timeout" | "cancelled" | "failure" }
-		  >
+		| Extract<ReviewResult, { kind: "timeout" | "cancelled" | "failure" }>
 	> {
 		const deadline = Date.now() + timeoutMs;
 		const sessionPromise = this.getSession();
@@ -296,10 +295,7 @@ export class ReviewerSessionController {
 				(error) =>
 					finish({
 						kind: "failure",
-						message: safeError(
-							"Reviewer session failed to start",
-							error,
-						),
+						message: safeError("Reviewer session failed to start", error),
 					}),
 			);
 			if (parentSignal?.aborted) onAbort();
@@ -406,10 +402,7 @@ export function promptBeforeDeadline(
 		let settled = false;
 		const finish = (
 			result:
-				| Extract<
-						ReviewResult,
-						{ kind: "timeout" | "cancelled" | "failure" }
-				  >
+				| Extract<ReviewResult, { kind: "timeout" | "cancelled" | "failure" }>
 				| undefined,
 		) => {
 			if (settled) return;

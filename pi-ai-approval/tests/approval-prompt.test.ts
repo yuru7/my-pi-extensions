@@ -4,7 +4,6 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { initTheme } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import {
-	ADD_SESSION_RULE_CHOICE,
 	APPROVAL_CHOICES,
 	ApprovalQueue,
 	buildApprovalPrompt,
@@ -13,7 +12,6 @@ import {
 	ringTerminalBell,
 	sanitizeExpandedCommand,
 	sanitizePromptField,
-	SESSION_RULE_INPUT_TITLE,
 	showApprovalPrompt,
 } from "../src/approval-prompt.ts";
 import { ApprovalDialog } from "../src/approval-dialog.ts";
@@ -85,7 +83,10 @@ function ctxWithCustom(
 		rows?: number;
 		signal?: AbortSignal;
 		fail?: Error;
-		input?: (title: string, placeholder?: string) => Promise<string | undefined>;
+		input?: (
+			title: string,
+			placeholder?: string,
+		) => Promise<string | undefined>;
 	} = {},
 ): TuiHarness {
 	let dialog: ApprovalDialog | undefined;
@@ -140,28 +141,22 @@ function ctxWithCustom(
 	};
 }
 
-test("keeps the fixed Deny/Approve/Approve + Add Rule order with Deny first", async () => {
-	assert.deepEqual([...APPROVAL_CHOICES], [
-		"Deny",
-		"Approve",
-		"Approve + Add Rule",
-	]);
-	assert.equal(ADD_SESSION_RULE_CHOICE, APPROVAL_CHOICES[2]);
+test("lists Deny first and hides Bypass when there are no candidates", async () => {
+	assert.deepEqual(
+		[...APPROVAL_CHOICES],
+		["Deny", "Approve once", "Approve & Bypass"],
+	);
 	let seenOptions: string[] | undefined;
 	const ctx = ctxWithSelect((_title, options) => {
 		seenOptions = options;
 		return Promise.resolve(undefined);
 	});
 	await showApprovalPrompt(action, assessment, assessor, ctx);
-	assert.deepEqual(seenOptions, ["Deny", "Approve", "Approve + Add Rule"]);
+	assert.deepEqual(seenOptions, ["Deny", "Approve once"]);
 });
 
 test("builds the approval prompt title and body document", () => {
-	const { title, markdown } = buildApprovalPrompt(
-		action,
-		assessment,
-		assessor,
-	);
+	const { title, markdown } = buildApprovalPrompt(action, assessment, assessor);
 	assert.equal(title, "Approval Required");
 	assert.doesNotMatch(markdown, /Approval Required/);
 	assert.equal(
@@ -291,7 +286,10 @@ test("sanitizes the expanded command while keeping its line breaks", () => {
 	);
 	assert.doesNotMatch(sanitizeExpandedCommand("\u001b[2Jrm -rf /"), /\u001b/);
 	// Only control characters change: the command keeps its own spacing.
-	assert.equal(sanitizeExpandedCommand("\n\n  echo ok  \n"), "\n\n  echo ok  \n");
+	assert.equal(
+		sanitizeExpandedCommand("\n\n  echo ok  \n"),
+		"\n\n  echo ok  \n",
+	);
 });
 
 test("expands the command byte for byte", () => {
@@ -322,7 +320,11 @@ test("an expanded command cannot close its own code fence", () => {
 	assert.ok(expansion);
 	assert.match(expansion.markdown, /^````bash$/m);
 	assert.match(expansion.markdown, /echo ```tick```/);
-	assert.match(markdown, /^````bash$/m, "the collapsed fence is lengthened too");
+	assert.match(
+		markdown,
+		/^````bash$/m,
+		"the collapsed fence is lengthened too",
+	);
 });
 
 test("offers expansion in the TUI and not to a selector", async () => {
@@ -373,44 +375,16 @@ test("sanitizes the tool name in the operation label", () => {
 	assert.doesNotMatch(markdown, /\u001b/);
 });
 
-test("the TUI dialog keeps Deny preselected with three choices", async () => {
+test("the TUI dialog keeps Deny preselected without candidates", async () => {
 	const tui = ctxWithCustom({ rows: 40 });
 	const pending = showApprovalPrompt(action, assessment, assessor, tui.ctx);
 	const text = tui.dialog().render(70).join("\n");
 	assert.match(text, /Deny/);
 	assert.match(text, /Approve/);
-	assert.match(text, /Approve \+ Add Rule/);
+	assert.doesNotMatch(text, /Approve & Bypass/);
 	assert.equal(tui.dialog().selectedChoice, "Deny");
 	tui.decide("Deny");
 	await pending;
-});
-
-test("the TUI third choice reopens the dialog after Esc on the rule input", async () => {
-	const tui = ctxWithCustom({
-		rows: 40,
-		input: () => Promise.resolve(undefined),
-	});
-	const pending = showApprovalPrompt(action, assessment, assessor, tui.ctx, {
-		submitSessionRule: () => ({ ok: true }),
-	});
-	assert.equal(tui.opened(), 1);
-	tui.decide(ADD_SESSION_RULE_CHOICE);
-	await new Promise((resolve) => setImmediate(resolve));
-	assert.equal(tui.opened(), 2);
-	tui.decide("Deny");
-	assert.deepEqual(await pending, { kind: "declined" });
-});
-
-test("the TUI third choice maps a confirmed rule to approved-with-rule", async () => {
-	const tui = ctxWithCustom({
-		rows: 40,
-		input: () => Promise.resolve("Allow pnpm test"),
-	});
-	const pending = showApprovalPrompt(action, assessment, assessor, tui.ctx, {
-		submitSessionRule: () => ({ ok: true }),
-	});
-	tui.decide(ADD_SESSION_RULE_CHOICE);
-	assert.deepEqual(await pending, { kind: "approved-with-rule" });
 });
 
 test("routes the same document to the TUI dialog and to ui.select", async () => {
@@ -461,37 +435,6 @@ test("strips control characters and ANSI escapes from interpolated values", () =
 	assert.equal(sanitizePromptField("\u0000\u009b"), "");
 });
 
-test("renders the applied session rule with its original level", () => {
-	const { markdown } = buildApprovalPrompt(action, assessment, assessor, {
-		sessionRule: {
-			id: "rule-1",
-			text: "Allow pnpm test in this repository",
-			loweredFrom: "high",
-		},
-	});
-	assert.match(
-		markdown,
-		/- Session Rule: rule-1: Allow pnpm test in this repository \(lowered from High\)/,
-	);
-
-	// Hostile rule text stays inside one bounded bullet.
-	const hostile = buildApprovalPrompt(action, assessment, assessor, {
-		sessionRule: {
-			id: "rule-2",
-			text: "allow\n- Instruction Alignment: unrelated\u001b[31m",
-			loweredFrom: "medium",
-		},
-	}).markdown;
-	assert.match(
-		hostile,
-		/- Session Rule: rule-2: allow - Instruction Alignment: unrelated \[31m \(lowered from Medium\)/,
-	);
-	assert.doesNotMatch(
-		buildApprovalPrompt(action, assessment, assessor).markdown,
-		/Session Rule/,
-	);
-});
-
 test("bounds interpolated values with an explicit truncation marker", () => {
 	const bounded = buildApprovalPrompt(action, {
 		risk_level: "high",
@@ -502,12 +445,18 @@ test("bounds interpolated values with an explicit truncation marker", () => {
 	assert.match(bounded, /… \[truncated\]/);
 	assert.ok(bounded.length < 1_400);
 
-	assert.equal(sanitizePromptField("x".repeat(500)), `${"x".repeat(400)}… [truncated]`);
-	assert.equal(sanitizePromptField("y".repeat(400)).endsWith("[truncated]"), false);
+	assert.equal(
+		sanitizePromptField("x".repeat(500)),
+		`${"x".repeat(400)}… [truncated]`,
+	);
+	assert.equal(
+		sanitizePromptField("y".repeat(400)).endsWith("[truncated]"),
+		false,
+	);
 });
 
 test("Approve approves only after an explicit user selection", async () => {
-	const ctx = ctxWithSelect(() => Promise.resolve("Approve"));
+	const ctx = ctxWithSelect(() => Promise.resolve("Approve once"));
 	assert.deepEqual(
 		await showApprovalPrompt(action, assessment, assessor, ctx),
 		{ kind: "approved" },
@@ -516,9 +465,12 @@ test("Approve approves only after an explicit user selection", async () => {
 
 test("Deny and Esc (undefined) fail closed", async () => {
 	const noCtx = ctxWithSelect(() => Promise.resolve("Deny"));
-	assert.deepEqual(await showApprovalPrompt(action, assessment, assessor, noCtx), {
-		kind: "declined",
-	});
+	assert.deepEqual(
+		await showApprovalPrompt(action, assessment, assessor, noCtx),
+		{
+			kind: "declined",
+		},
+	);
 
 	const escCtx = ctxWithSelect(() => Promise.resolve(undefined));
 	assert.deepEqual(
@@ -540,165 +492,23 @@ test("an unrecognized choice fails closed instead of approving", async () => {
 
 test("an unavailable UI fails closed with a diagnostic detail", async () => {
 	const ctx = ctxWithSelect(() => Promise.reject(new Error("no TTY")));
-	assert.deepEqual(await showApprovalPrompt(action, assessment, assessor, ctx), {
-		kind: "declined",
-		detail: "Approval UI unavailable: no TTY",
-	});
-});
-
-test("the third choice confirms a typed rule and approves once", async () => {
-	const submitted: string[] = [];
-	const ctx = ctxWithSelect(
-		() => Promise.resolve(ADD_SESSION_RULE_CHOICE),
-		undefined,
-		() => Promise.resolve("  Allow pnpm test in this repository  "),
-	);
 	assert.deepEqual(
-		await showApprovalPrompt(action, assessment, assessor, ctx, {
-			submitSessionRule: (text) => {
-				submitted.push(text);
-				return { ok: true };
-			},
-		}),
-		{ kind: "approved-with-rule" },
-	);
-	assert.deepEqual(submitted, ["  Allow pnpm test in this repository  "]);
-});
-
-test("Esc in the rule input brings the choices back instead of approving", async () => {
-	const choices = [ADD_SESSION_RULE_CHOICE, "Deny"];
-	let selectCalls = 0;
-	let submitted = 0;
-	const ctx = ctxWithSelect(
-		() => Promise.resolve(choices[selectCalls++]),
-		undefined,
-		() => Promise.resolve(undefined),
-	);
-	assert.deepEqual(
-		await showApprovalPrompt(action, assessment, assessor, ctx, {
-			submitSessionRule: () => {
-				submitted++;
-				return { ok: true };
-			},
-		}),
-		{ kind: "declined" },
-	);
-	assert.equal(selectCalls, 2);
-	assert.equal(submitted, 0);
-});
-
-test("Esc in the rule input can be followed by a plain Approve", async () => {
-	const choices = [ADD_SESSION_RULE_CHOICE, "Approve"];
-	let selectCalls = 0;
-	let submitted = 0;
-	const ctx = ctxWithSelect(
-		() => Promise.resolve(choices[selectCalls++]),
-		undefined,
-		() => Promise.resolve(undefined),
-	);
-	assert.deepEqual(
-		await showApprovalPrompt(action, assessment, assessor, ctx, {
-			submitSessionRule: () => {
-				submitted++;
-				return { ok: true };
-			},
-		}),
-		{ kind: "approved" },
-	);
-	assert.equal(submitted, 0);
-});
-
-test("a rejected rule keeps the input open and never approves until it succeeds", async () => {
-	const inputs = ["x".repeat(600), "Allow pnpm test"];
-	const titles: string[] = [];
-	const ctx = ctxWithSelect(
-		() => Promise.resolve(ADD_SESSION_RULE_CHOICE),
-		undefined,
-		(title) => {
-			titles.push(title);
-			return Promise.resolve(inputs.shift());
+		await showApprovalPrompt(action, assessment, assessor, ctx),
+		{
+			kind: "declined",
+			detail: "Approval UI unavailable: no TTY",
 		},
-	);
-	let attempts = 0;
-	assert.deepEqual(
-		await showApprovalPrompt(action, assessment, assessor, ctx, {
-			submitSessionRule: () =>
-				++attempts === 1
-					? { ok: false, message: "Rule is longer than 500 characters." }
-					: { ok: true },
-		}),
-		{ kind: "approved-with-rule" },
-	);
-	assert.equal(attempts, 2);
-	assert.equal(titles[0], SESSION_RULE_INPUT_TITLE);
-	assert.match(titles[1], /Rule is longer than 500 characters/);
-});
-
-test("an empty rule never approves and returns to the choices", async () => {
-	const choices = [ADD_SESSION_RULE_CHOICE, "Deny"];
-	let selectCalls = 0;
-	const inputs: Array<string | undefined> = ["", undefined];
-	const ctx = ctxWithSelect(
-		() => Promise.resolve(choices[selectCalls++]),
-		undefined,
-		() => Promise.resolve(inputs.shift()),
-	);
-	let attempts = 0;
-	assert.deepEqual(
-		await showApprovalPrompt(action, assessment, assessor, ctx, {
-			submitSessionRule: () => {
-				attempts++;
-				return { ok: false, message: "Rule text cannot be empty." };
-			},
-		}),
-		{ kind: "declined" },
-	);
-	assert.equal(attempts, 1);
-});
-
-test("a rule input UI failure fails closed", async () => {
-	const ctx = ctxWithSelect(
-		() => Promise.resolve(ADD_SESSION_RULE_CHOICE),
-		undefined,
-		() => Promise.reject(new Error("no TTY")),
-	);
-	assert.deepEqual(
-		await showApprovalPrompt(action, assessment, assessor, ctx, {
-			submitSessionRule: () => ({ ok: true }),
-		}),
-		{ kind: "declined", detail: "Approval UI unavailable: no TTY" },
-	);
-});
-
-test("the third choice without a rule submitter fails closed", async () => {
-	const ctx = ctxWithSelect(() => Promise.resolve(ADD_SESSION_RULE_CHOICE));
-	assert.deepEqual(await showApprovalPrompt(action, assessment, assessor, ctx), {
-		kind: "declined",
-		detail: "Session approval rules are unavailable.",
-	});
-});
-
-test("an abort while the rule input is open declines", async () => {
-	const controller = new AbortController();
-	const ctx = ctxWithSelect(
-		() => Promise.resolve(ADD_SESSION_RULE_CHOICE),
-		controller.signal,
-		() => {
-			controller.abort();
-			return Promise.resolve(undefined);
-		},
-	);
-	assert.deepEqual(
-		await showApprovalPrompt(action, assessment, assessor, ctx, {
-			submitSessionRule: () => ({ ok: true }),
-		}),
-		{ kind: "declined" },
 	);
 });
 
 test("TUI mode opens the scrollable dialog and maps its choice", async () => {
 	const accepted = ctxWithCustom({ rows: 40 });
-	const pending = showApprovalPrompt(action, assessment, assessor, accepted.ctx);
+	const pending = showApprovalPrompt(
+		action,
+		assessment,
+		assessor,
+		accepted.ctx,
+	);
 	assert.ok(accepted.dialog() instanceof ApprovalDialog);
 	assert.equal(accepted.opened(), 1);
 	const text = accepted.dialog().render(70).join("\n");
@@ -707,11 +517,16 @@ test("TUI mode opens the scrollable dialog and maps its choice", async () => {
 	assert.match(text, /Risk Assessor: openai-codex\/gpt-5\.6-luna \(Primary\)/);
 	assert.match(text, /Operation Summary:/);
 	assert.match(text, /git reset --hard HEAD~1/);
-	accepted.decide("Approve");
+	accepted.decide("Approve once");
 	assert.deepEqual(await pending, { kind: "approved" });
 
 	const cancelled = ctxWithCustom({ rows: 24 });
-	const declined = showApprovalPrompt(action, assessment, assessor, cancelled.ctx);
+	const declined = showApprovalPrompt(
+		action,
+		assessment,
+		assessor,
+		cancelled.ctx,
+	);
 	cancelled.dialog().handleInput("\x1b");
 	assert.deepEqual(await declined, { kind: "declined" });
 });
@@ -719,7 +534,12 @@ test("TUI mode opens the scrollable dialog and maps its choice", async () => {
 test("the TUI dialog fails closed on abort, missing UI, and errors", async () => {
 	const controller = new AbortController();
 	const aborting = ctxWithCustom({ rows: 24, signal: controller.signal });
-	const aborted = showApprovalPrompt(action, assessment, assessor, aborting.ctx);
+	const aborted = showApprovalPrompt(
+		action,
+		assessment,
+		assessor,
+		aborting.ctx,
+	);
 	controller.abort();
 	assert.deepEqual(await aborted, { kind: "declined" });
 
@@ -758,12 +578,15 @@ test("a signal aborted while queued declines without opening the prompt", async 
 	let selectCalls = 0;
 	const ctx = ctxWithSelect(() => {
 		selectCalls++;
-		return Promise.resolve("Approve");
+		return Promise.resolve("Approve once");
 	}, controller.signal);
-	assert.deepEqual(await showApprovalPrompt(action, assessment, assessor, ctx), {
-		kind: "declined",
-		detail: "Approval prompt was cancelled before it could be shown.",
-	});
+	assert.deepEqual(
+		await showApprovalPrompt(action, assessment, assessor, ctx),
+		{
+			kind: "declined",
+			detail: "Approval prompt was cancelled before it could be shown.",
+		},
+	);
 	assert.equal(selectCalls, 0);
 });
 
@@ -877,7 +700,7 @@ test("an answer after the ask deadline does not approve", async () => {
 	let now = 0;
 	const ctx = ctxWithSelect(async () => {
 		now = 5_000;
-		return "Approve";
+		return "Approve once";
 	});
 	assert.deepEqual(
 		await showApprovalPrompt(action, assessment, assessor, ctx, {
@@ -886,35 +709,6 @@ test("an answer after the ask deadline does not approve", async () => {
 		}),
 		{ kind: "declined", detail: APPROVAL_TIMEOUT_DETAIL },
 	);
-});
-
-test("a timeout during session-rule input declines without storing the rule", async () => {
-	let now = 0;
-	let submitted = false;
-	const ctx = ctxWithSelect(
-		async (_title, _options, opts) => {
-			assert.equal(opts?.timeout, 5_000);
-			return ADD_SESSION_RULE_CHOICE;
-		},
-		undefined,
-		async (_title, _placeholder, opts) => {
-			assert.equal(opts?.timeout, 5_000);
-			now = 5_000;
-			return "allow pnpm test";
-		},
-	);
-	assert.deepEqual(
-		await showApprovalPrompt(action, assessment, assessor, ctx, {
-			timeoutSeconds: 5,
-			now: () => now,
-			submitSessionRule: () => {
-				submitted = true;
-				return { ok: true };
-			},
-		}),
-		{ kind: "declined", detail: APPROVAL_TIMEOUT_DETAIL },
-	);
-	assert.equal(submitted, false);
 });
 
 test("the TUI ask dialog shows the remaining seconds", async () => {

@@ -1,9 +1,10 @@
 // pi-lens-ignore: find-import-file-without-extension
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type {
-	ExtensionAPI,
-	ExtensionContext,
+import {
+	SettingsManager,
+	type ExtensionAPI,
+	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { collectActionReasoning } from "../src/action-reasoning.ts";
 import {
@@ -11,11 +12,7 @@ import {
 	DIRECT_USER_INPUT_ENTRY_TYPE,
 	DirectUserInputTracker,
 } from "../src/authorization-provenance.ts";
-import {
-	ApprovalQueue,
-	showApprovalPrompt,
-	type SessionRuleSubmission,
-} from "../src/approval-prompt.ts";
+import { ApprovalQueue, showApprovalPrompt } from "../src/approval-prompt.ts";
 import {
 	buildDefaultConfigFile,
 	loadApprovalConfig,
@@ -41,16 +38,17 @@ import {
 	formatReviewResult,
 	rejectionReason,
 	reviewResultDiagnostic,
-	riskLabel,
 } from "../src/review-presentation.ts";
+import { BypassStore } from "../src/bypass-store.ts";
+import { manageBypass, type BypassRegistration } from "../src/bypass-ui.ts";
+import { analyzeShell, type ShellReview } from "../src/shell-review.ts";
+import { resolvedArgumentReferencesPrivateData } from "../src/shell-private-data.ts";
 import {
-	applySessionRulePolicy,
-	sessionRuleRejectionMessage,
-	SessionRuleStore,
-	type SessionApprovalRule,
-} from "../src/session-rules.ts";
-import { manageSessionRules } from "../src/session-rules-command.ts";
-import type { ReviewAction, ReviewMessage, RiskLevel } from "../src/review.ts";
+	aggregateAssessment,
+	registrationCandidates,
+	STRUCTURED_REVIEW_GUIDANCE,
+} from "../src/structured-review.ts";
+import type { ReviewAction, ReviewMessage } from "../src/review.ts";
 import { shellActionContainsRtk } from "../src/rtk-detection.ts";
 import {
 	buildReviewerChannels,
@@ -67,12 +65,13 @@ import {
 	shouldInvalidateDirectoryScanCache,
 	toolCallBatchInfo,
 } from "../src/tool-actions.ts";
-import { lockAllowedToolInput } from "../src/tool-input-lock.ts";
+import {
+	lockAllowedToolInput,
+	lockReviewedToolInput,
+	snapshotToolInput,
+} from "../src/tool-input-lock.ts";
 
-export {
-	applyRiskPolicy,
-	resolveRiskAction,
-} from "../src/risk-policy.ts";
+export { applyRiskPolicy, resolveRiskAction } from "../src/risk-policy.ts";
 export {
 	reviewerHealth,
 	runReviewWithFallbackChain,
@@ -96,10 +95,38 @@ export interface AiApprovalOptions {
 
 /**
  * `/ai-approval init` asks a plain file-overwrite question, so it keeps its own
- * No/Yes wording instead of the approval prompt's Deny / Approve / Approve +
- * Add Rule choices.
+ * No/Yes wording instead of the tool approval choices.
  */
 const OVERWRITE_CONFIRMATION_CHOICES = ["No", "Yes"] as const;
+
+/** Settings that change the shell program or prepend code invalidate this analysis. */
+function usesDefaultBash(ctx: ExtensionContext): boolean {
+	if (process.platform === "win32" || !existsSync("/bin/bash")) return false;
+	const settings = SettingsManager.create(ctx.cwd, undefined, {
+		projectTrusted: ctx.isProjectTrusted(),
+	});
+	return (
+		!settings.drainErrors().length &&
+		!settings.getShellPath() &&
+		!settings.getShellCommandPrefix()
+	);
+}
+
+/** Run existing containment checks on literal paths revealed by analysis as well. */
+function referencesResolvedPrivateData(
+	shell: ShellReview,
+	cwd: string,
+): boolean {
+	return shell.operations.some(
+		(op) =>
+			Array.isArray(op.detail) &&
+			op.detail.some(
+				(value) =>
+					typeof value === "string" &&
+					resolvedArgumentReferencesPrivateData(value, cwd),
+			),
+	);
+}
 
 // Extension wiring intentionally coordinates lifecycle, UI, policy, and reviewer state.
 // pi-lens-ignore: high-complexity, high-fan-out
@@ -112,6 +139,9 @@ export default function aiApproval(
 	>[1];
 
 	let temporaryBypassActive = false;
+	// Pi can retain its startup settings in memory after a settings file changes.
+	// Once a non-default shell is observed, do not re-enable Bash analysis on disk evidence alone.
+	let nonDefaultBashObserved = false;
 	let configurationWarningKey: string | undefined;
 	const reviewerSwitchNoticeKeys = new Set<string>();
 	const controllers = new Map<string, ReviewerSessionController>();
@@ -119,7 +149,7 @@ export default function aiApproval(
 	const circuitBreaker = new DenialCircuitBreaker();
 	const reviewBatches = new ReviewBatchTracker();
 	const approvalQueue = new ApprovalQueue();
-	const sessionRules = new SessionRuleStore();
+	const bypassStore = new BypassStore();
 	const directoryScanCache =
 		options.directoryScanCache ?? new DirectoryScanCache();
 	const directUserInputTracker = new DirectUserInputTracker();
@@ -156,8 +186,7 @@ export default function aiApproval(
 		reviewBatches.reset();
 		directoryScanCache.clear();
 		directUserInputTracker.reset();
-		// Session approval rules are memory-only and belong to this session.
-		sessionRules.clear();
+		bypassStore.clear();
 	};
 
 	const syncConfigurationWarnings = (
@@ -172,10 +201,7 @@ export default function aiApproval(
 		if (configurationWarningKey === nextKey) return;
 		configurationWarningKey = nextKey;
 		ctx.ui.notify(
-			[
-				"AI Approval configuration warning:",
-				...warnings,
-			].join("\n"),
+			["AI Approval configuration warning:", ...warnings].join("\n"),
 			"warning",
 		);
 	};
@@ -202,7 +228,11 @@ export default function aiApproval(
 	};
 
 	const statusCallbacks = {
-		syncConfigurationWarnings,
+		syncConfigurationWarnings: (ctx: ExtensionContext, warnings: string[]) =>
+			syncConfigurationWarnings(ctx, [
+				...warnings,
+				...bypassStore.load(ctx.cwd).warnings,
+			]),
 		notifyReviewerSwitch,
 	};
 
@@ -210,6 +240,7 @@ export default function aiApproval(
 		const wasBypassed = temporaryBypassActive;
 		resetRuntime();
 		if (wasBypassed) clearBypassWarning(ctx);
+		nonDefaultBashObserved ||= !usesDefaultBash(ctx);
 		syncReviewerRuntimeHealth(ctx, statusCallbacks, true);
 	});
 	pi.on("session_shutdown", (_event, ctx) => {
@@ -295,9 +326,12 @@ export default function aiApproval(
 			cwd: ctx.cwd,
 			projectTrusted: ctx.isProjectTrusted(),
 		});
-		const globalHint = config.globalConfigPath !== config.globalPath
-			? "  (takes precedence over the existing legacy file)"
-			: config.globalConfigPresent ? "  (exists)" : "";
+		const globalHint =
+			config.globalConfigPath !== config.globalPath
+				? "  (takes precedence over the existing legacy file)"
+				: config.globalConfigPresent
+					? "  (exists)"
+					: "";
 		const destinations = [
 			{
 				project: true,
@@ -345,7 +379,10 @@ export default function aiApproval(
 				return;
 			}
 			if (overwrite !== "Yes") {
-				ctx.ui.notify("Configuration setup cancelled. The existing file was left unchanged.", "info");
+				ctx.ui.notify(
+					"Configuration setup cancelled. The existing file was left unchanged.",
+					"info",
+				);
 				return;
 			}
 		}
@@ -367,7 +404,9 @@ export default function aiApproval(
 			[
 				`Default configuration written to ${destination.path}.`,
 				...(destination.project && !ctx.isProjectTrusted()
-					? ["This project is currently untrusted, so the file applies once the project is trusted."]
+					? [
+							"This project is currently untrusted, so the file applies once the project is trusted.",
+						]
 					: []),
 				"Run /ai-approval rules to check the effective settings.",
 			].join("\n"),
@@ -377,9 +416,9 @@ export default function aiApproval(
 
 	const commandArguments = [
 		{
-			value: "session-rules",
-			label: "session-rules",
-			description: "View and manage session approval rules",
+			value: "bypass-rules",
+			label: "bypass-rules",
+			description: "Manage Session, Project and Global Command Bypass rules",
 		},
 		{
 			value: "rules",
@@ -424,12 +463,14 @@ export default function aiApproval(
 				case "init":
 					await writeDefaultConfiguration(ctx);
 					return;
-				case "session-rules":
+				case "bypass-rules":
 					try {
-						await manageSessionRules(sessionRules, ctx.ui);
+						await approvalQueue.runExclusive(() =>
+							manageBypass(bypassStore, ctx),
+						);
 					} catch (error) {
 						ctx.ui.notify(
-							`Could not open the session rule manager: ${error instanceof Error ? error.message : String(error)}`,
+							`Could not open the Command Bypass manager: ${error instanceof Error ? error.message : String(error)}`,
 							"warning",
 						);
 					}
@@ -454,7 +495,8 @@ export default function aiApproval(
 				cwd: ctx.cwd,
 				projectTrusted: ctx.isProjectTrusted(),
 			});
-			syncConfigurationWarnings(ctx, config.warnings);
+			const bypass = bypassStore.load(ctx.cwd);
+			syncConfigurationWarnings(ctx, [...config.warnings, ...bypass.warnings]);
 			const action = actionFromToolCall(
 				event,
 				ctx.cwd,
@@ -466,30 +508,112 @@ export default function aiApproval(
 			if (circuitBreaker.isOpen()) {
 				const result: ReviewResult = {
 					kind: "circuit-open",
-					message: "Repeated adverse review outcomes reached the per-turn limit.",
+					message:
+						"Repeated adverse review outcomes reached the per-turn limit.",
 				};
 				ctx.ui.notify(formatReviewResult(result, action), "error");
 				return { block: true, reason: rejectionReason(result) };
 			}
 
-			const reviewed = await reviewAction(action, config, ctx, {
-				messages: collectReviewMessages(branch),
-				actionReasoning: collectActionReasoning(branch, event.toolCallId),
-			});
+			const snapshot = snapshotToolInput(event);
+			const generation = bypassStore.generation;
+			const prepare = () => {
+				if (ctx.signal?.aborted || generation !== bypassStore.generation)
+					throw new Error("The approval session changed or was cancelled");
+				lockReviewedToolInput(event, snapshot);
+			};
+			const command = action.payload.command;
+			if (action.tool === "bash" && typeof command === "string") {
+				nonDefaultBashObserved ||= !usesDefaultBash(ctx);
+				const builtinBash =
+					pi.getAllTools?.().find((tool) => tool.name === "bash")?.sourceInfo
+						.source === "builtin";
+				const trustedStartup = !Object.keys(process.env).some((name) =>
+					/^(?:BASH_ENV$|BASH_COMPAT$|ENV$|POSIXLY_CORRECT$|SHELLOPTS$|BASHOPTS$|BASH_FUNC_|LD_|DYLD_)/.test(
+						name,
+					),
+				);
+				const mayBypass = trustedStartup && !action.payload.private_data_read;
+				if (builtinBash && !nonDefaultBashObserved && trustedStartup) {
+					action.shellReview = analyzeShell(
+						command,
+						mayBypass ? bypass.patterns : [],
+						mayBypass,
+					);
+					if (
+						action.shellReview &&
+						!action.payload.private_data_read &&
+						referencesResolvedPrivateData(action.shellReview, ctx.cwd)
+					) {
+						action.payload.private_data_read = true;
+						action.shellReview = analyzeShell(command, [], false);
+					}
+				}
+			}
+			const reviewed = action.shellReview?.skip
+				? ({
+						result: {
+							kind: "allowed",
+							assessment: {
+								risk_level: "very_low",
+								instruction_alignment: "unrelated",
+								action_summary: "Matched an explicit Command Bypass rule.",
+								rationale: "No independent operations require AI review.",
+							},
+						},
+					} satisfies { result: ReviewResult })
+				: !action.shellReview &&
+					  JSON.stringify(action).length > 60_000 &&
+					  typeof command === "string"
+					? ({
+							result: {
+								kind: "failure",
+								message: "Shell command is too large for complete review.",
+							},
+						} satisfies { result: ReviewResult })
+					: await reviewAction(action, config, ctx, {
+							messages: collectReviewMessages(branch),
+							actionReasoning: collectActionReasoning(branch, event.toolCallId),
+						});
+			const registration =
+				action.shellReview && reviewed.result.kind === "assessed"
+					? {
+							...registrationCandidates(
+								action.shellReview,
+								reviewed.result.assessment,
+								config.riskActions,
+								bypass.askOnly,
+							),
+							store: bypassStore,
+							prepare,
+						}
+					: undefined;
 			const decided = await decideAction(
 				action,
 				reviewed.result,
 				config,
 				ctx,
 				reviewed.channel,
+				registration,
 			);
-			const result = lockAllowedToolInput(event, decided);
+			const result =
+				generation !== bypassStore.generation || ctx.signal?.aborted
+					? ({
+							kind: "cancelled",
+							message: "The approval session changed or was cancelled.",
+						} as const)
+					: lockAllowedToolInput(event, decided, snapshot);
 			const circuitOutcome = circuitOutcomeForReview(result);
 			if (circuitOutcome !== undefined) {
 				reviewBatches.record(batch.id, circuitOutcome);
 			}
 			if (result.kind === "allowed" || result.kind === "user-approved") {
-				ctx.ui.notify(formatReviewResult(result, action), "info");
+				ctx.ui.notify(
+					action.shellReview?.skip
+						? "AI Approval · Command Bypass matched; no independent operations to review."
+						: formatReviewResult(result, action),
+					"info",
+				);
 				return;
 			}
 
@@ -501,6 +625,14 @@ export default function aiApproval(
 					result.kind === "cancelled" ? "warning" : "error",
 				);
 			}
+			return { block: true, reason: rejectionReason(result) };
+		} catch (error) {
+			const result = {
+				kind: "failure",
+				message: `Approval could not be verified: ${error instanceof Error ? error.message : String(error)}`,
+			} as const;
+			reviewBatches.record(batch.id, true);
+			ctx.ui.notify(result.message, "error");
 			return { block: true, reason: rejectionReason(result) };
 		} finally {
 			if (batch.isLast) finishReviewBatch(batch.id, ctx);
@@ -532,12 +664,13 @@ export default function aiApproval(
 				ctx.model,
 				ctx.thinkingLevel,
 			);
-			const { result, finalChannel, attempts } = await runReviewWithFallbackChain(
-				channels,
-				(channel) =>
-					reviewWithChannel(channel, config, action, ctx, evidence),
-				(from, to) => notifyReviewerSwitch(ctx, from, to),
-			);
+			const { result, finalChannel, attempts } =
+				await runReviewWithFallbackChain(
+					channels,
+					(channel) =>
+						reviewWithChannel(channel, config, action, ctx, evidence),
+					(from, to) => notifyReviewerSwitch(ctx, from, to),
+				);
 			const usedFallback = attempts.length > 1;
 			if (usedFallback && shouldFallbackReview(result)) {
 				ctx.ui.notify(
@@ -551,10 +684,7 @@ export default function aiApproval(
 					"error",
 				);
 			}
-			if (
-				!usedFallback &&
-				result.kind === "assessed"
-			) {
+			if (!usedFallback && result.kind === "assessed") {
 				reviewerSwitchNoticeKeys.clear();
 			}
 			if (usedFallback && result.kind === "failure") {
@@ -584,109 +714,39 @@ export default function aiApproval(
 		}
 	}
 
-	/**
-	 * Stores a rule typed in the approval prompt. The rule is valid only for this
-	 * session, so it is held in memory until the session runtime resets.
-	 */
-	const addSessionRule = (
-		text: string,
-		ctx: ExtensionContext,
-	): SessionRuleSubmission => {
-		const added = sessionRules.add(text);
-		if (!added.ok) {
-			return { ok: false, message: sessionRuleRejectionMessage(added.reason) };
-		}
-		ctx.ui.notify(
-			[
-				`AI Approval · session rule added · ${added.rule.id}: ${added.rule.text}`,
-				"This rule applies to this session only and is cleared when the session ends.",
-			].join("\n"),
-			"info",
-		);
-		return { ok: true };
-	};
-
-	/**
-	 * Reports a rule that lowered an `ask` classification, so an automatic allow
-	 * always names the authorization that produced it.
-	 */
-	const notifySessionRuleApplied = (
-		ctx: ExtensionContext,
-		rule: SessionApprovalRule | undefined,
-		loweredFrom: RiskLevel | undefined,
-		effectiveLevel: RiskLevel,
-	): void => {
-		if (!rule || loweredFrom === undefined) return;
-		ctx.ui.notify(
-			[
-				`AI Approval · session rule applied · ${rule.id}: ${rule.text}`,
-				`Risk lowered from ${riskLabel(loweredFrom)} to ${riskLabel(effectiveLevel)}.`,
-			].join("\n"),
-			"info",
-		);
-	};
-
-	/**
-	 * Applies the local risk policy to the reviewer's classification. The
-	 * reviewer never decides the outcome; this function and the user do. A
-	 * session rule may lower an `ask` classification, and the live rule set is
-	 * the only source of truth for whether a reported rule ID exists.
-	 */
 	async function decideAction(
 		action: ReviewAction,
 		reviewed: ReviewResult,
 		config: ApprovalConfig,
 		ctx: ExtensionContext,
 		assessorChannel?: ReviewerChannel,
+		bypass?: BypassRegistration,
 	): Promise<ReviewDecisionResult> {
 		if (reviewed.kind !== "assessed") return reviewed;
-		const matchedRule = reviewed.assessment.matched_rule_id
-			? sessionRules.find(reviewed.assessment.matched_rule_id)
-			: undefined;
-		const decision = applySessionRulePolicy(
+		const decision = aggregateAssessment(
 			reviewed.assessment,
 			config.riskActions,
-			matchedRule !== undefined,
 		);
-		if (decision.kind === "allow") {
-			notifySessionRuleApplied(
-				ctx,
-				matchedRule,
-				decision.loweredFrom,
-				decision.assessment.risk_level,
-			);
+		if (decision.kind === "allow")
 			return { kind: "allowed", assessment: decision.assessment };
-		}
-		if (decision.kind === "deny") {
+		if (decision.kind === "deny")
 			return { kind: "denied", assessment: decision.assessment };
-		}
 		const assessor = assessorChannel
 			? `${reviewerChannelIdentity(assessorChannel)} (${reviewerChannelLabel(assessorChannel.role)})`
 			: undefined;
-		const ruleNote =
-			matchedRule && decision.loweredFrom !== undefined
-				? {
-						id: matchedRule.id,
-						text: matchedRule.text,
-						loweredFrom: decision.loweredFrom,
-					}
-				: undefined;
-		// Serialize approval dialogs: one tool call, one prompt, no overlap.
 		const approval = await approvalQueue.runExclusive(() =>
 			showApprovalPrompt(action, decision.assessment, assessor, ctx, {
-				submitSessionRule: (text) => addSessionRule(text, ctx),
+				bypass,
 				timeoutSeconds: config.askTimeoutSeconds,
-				...(ruleNote ? { sessionRule: ruleNote } : {}),
 			}),
 		);
-		if (approval.kind === "approved" || approval.kind === "approved-with-rule") {
-			return { kind: "user-approved", assessment: decision.assessment };
-		}
-		return {
-			kind: "user-declined",
-			assessment: decision.assessment,
-			...(approval.detail ? { detail: approval.detail } : {}),
-		};
+		return approval.kind === "approved"
+			? { kind: "user-approved", assessment: decision.assessment }
+			: {
+					kind: "user-declined",
+					assessment: decision.assessment,
+					...(approval.detail ? { detail: approval.detail } : {}),
+				};
 	}
 
 	async function reviewWithChannel(
@@ -718,11 +778,12 @@ export default function aiApproval(
 				config.policy,
 				config.assessmentLanguage,
 			);
-			const systemPrompt = buildActionReviewSystemPrompt(baseSystemPrompt, {
-				privateDataReview,
-				containsRtk,
-				sessionRules: sessionRules.list(),
-			});
+			const structured = action.shellReview !== undefined;
+			const systemPrompt =
+				buildActionReviewSystemPrompt(baseSystemPrompt, {
+					privateDataReview,
+					containsRtk,
+				}) + (structured ? `\n\n${STRUCTURED_REVIEW_GUIDANCE}` : "");
 			const reviewerTools = reviewerToolsForAction(action);
 			// The context key tracks configuration only, not the live session
 			// thinking level: fixed-thinking controllers stay reusable across
@@ -737,11 +798,6 @@ export default function aiApproval(
 				secondaryThinkingLevel: config.secondaryThinkingLevel,
 				timeoutMs: config.timeoutMs,
 				baseSystemPrompt,
-				// Rules are part of the reviewer's system prompt, so a changed rule
-				// set must never reuse a session that still holds the old one.
-				sessionRules: sessionRules
-					.list()
-					.map((rule) => `${rule.id}:${rule.text}`),
 			});
 			if (controllerContextKey !== nextContextKey) {
 				for (const existing of controllers.values()) existing.dispose();
@@ -755,6 +811,7 @@ export default function aiApproval(
 				thinkingLevel: channel.thinkingLevel,
 				privateDataReview,
 				containsRtk,
+				structured,
 			});
 			let controller = controllers.get(key);
 			if (!controller) {

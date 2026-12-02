@@ -34,7 +34,10 @@ import { buildReviewTranscript } from "../src/review.ts";
 import { buildReviewerChannels } from "../src/reviewer-channels.ts";
 import { ReviewerSessionController } from "../src/reviewer-session.ts";
 
-function event(toolName: string, input: Record<string, unknown>): ToolCallEvent {
+function event(
+	toolName: string,
+	input: Record<string, unknown>,
+): ToolCallEvent {
 	return { toolName, input, toolCallId: "test" } as unknown as ToolCallEvent;
 }
 
@@ -248,11 +251,9 @@ test("keeps RTK-wrapped private-data access under review", () => {
 
 test("keeps the RTK command to execute unchanged", () => {
 	const input = Object.freeze({ command: "rtk git commit -m test" });
-	const action = actionFromToolCall(
-		event("bash", input),
-		"/repo/project",
-		{ ...DEFAULT_REVIEW_RULES },
-	);
+	const action = actionFromToolCall(event("bash", input), "/repo/project", {
+		...DEFAULT_REVIEW_RULES,
+	});
 	assert.equal(action?.payload.command, "rtk git commit -m test");
 	assert.equal(input.command, "rtk git commit -m test");
 });
@@ -382,11 +383,9 @@ test("reviews recursive find scopes and directly visible private ls entries", ()
 		["find", { path: project, pattern: "*" }],
 		["ls", { path: project }],
 	] as const) {
-		const action = actionFromToolCall(
-			event(toolName, input),
-			project,
-			{ ...DEFAULT_REVIEW_RULES },
-		);
+		const action = actionFromToolCall(event(toolName, input), project, {
+			...DEFAULT_REVIEW_RULES,
+		});
 		assert.equal(action?.payload.private_data_read, true, toolName);
 	}
 });
@@ -400,20 +399,16 @@ test("matches ls review scope to the direct entries Pi can return", () => {
 	writeFileSync(join(nestedDirectory, ".env"), "TOKEN=test");
 
 	assert.equal(
-		actionFromToolCall(
-			event("ls", { path: project }),
-			project,
-			{ ...DEFAULT_REVIEW_RULES },
-		),
+		actionFromToolCall(event("ls", { path: project }), project, {
+			...DEFAULT_REVIEW_RULES,
+		}),
 		undefined,
 		"listing the root only exposes public/ and must not inherit nested privacy",
 	);
 	assert.equal(
-		actionFromToolCall(
-			event("ls", { path: nestedDirectory }),
-			project,
-			{ ...DEFAULT_REVIEW_RULES },
-		)?.payload.private_data_read,
+		actionFromToolCall(event("ls", { path: nestedDirectory }), project, {
+			...DEFAULT_REVIEW_RULES,
+		})?.payload.private_data_read,
 		true,
 	);
 });
@@ -432,20 +427,16 @@ test("classifies ls direct entries by visible names instead of symlink targets",
 	);
 
 	assert.equal(
-		actionFromToolCall(
-			event("ls", { path: project }),
-			project,
-			{ ...DEFAULT_REVIEW_RULES },
-		),
+		actionFromToolCall(event("ls", { path: project }), project, {
+			...DEFAULT_REVIEW_RULES,
+		}),
 		undefined,
 		"listing the parent only exposes the ordinary entry name docs/",
 	);
 	assert.equal(
-		actionFromToolCall(
-			event("ls", { path: link }),
-			project,
-			{ ...DEFAULT_REVIEW_RULES },
-		)?.payload.private_data_read,
+		actionFromToolCall(event("ls", { path: link }), project, {
+			...DEFAULT_REVIEW_RULES,
+		})?.payload.private_data_read,
 		true,
 		"listing through the symlink exposes the private target contents",
 	);
@@ -457,20 +448,16 @@ test("matches ls privacy checks to its sorted result limit", () => {
 	writeFileSync(join(project, "z.env.key"), "TOKEN=test");
 
 	assert.equal(
-		actionFromToolCall(
-			event("ls", { path: project, limit: 1 }),
-			project,
-			{ ...DEFAULT_REVIEW_RULES },
-		),
+		actionFromToolCall(event("ls", { path: project, limit: 1 }), project, {
+			...DEFAULT_REVIEW_RULES,
+		}),
 		undefined,
 		"a private entry beyond Pi's visible result limit is not exposed",
 	);
 	assert.equal(
-		actionFromToolCall(
-			event("ls", { path: project, limit: 2 }),
-			project,
-			{ ...DEFAULT_REVIEW_RULES },
-		)?.payload.private_data_read,
+		actionFromToolCall(event("ls", { path: project, limit: 2 }), project, {
+			...DEFAULT_REVIEW_RULES,
+		})?.payload.private_data_read,
 		true,
 	);
 });
@@ -516,7 +503,11 @@ test("invalidates cached directory scopes after potentially mutating tools", asy
 		const initial = event("grep", input);
 		(initial as { toolCallId: string }).toolCallId = "cache-prime-call";
 		assert.equal(await handlers.get("tool_call")?.(initial, ctx), undefined);
-		assert.equal(cache.size, 1, "the extension should populate the injected cache");
+		assert.equal(
+			cache.size,
+			1,
+			"the extension should populate the injected cache",
+		);
 
 		writeFileSync(join(project, ".env"), "TOKEN=test");
 		assert.equal(
@@ -550,7 +541,13 @@ test("invalidates cached directory scopes after potentially mutating tools", asy
 	for (const toolName of ["read", "grep", "find", "ls"]) {
 		assert.equal(shouldInvalidateDirectoryScanCache(toolName), false, toolName);
 	}
-	for (const toolName of ["bash", "powershell", "write", "edit", "custom_tool"]) {
+	for (const toolName of [
+		"bash",
+		"powershell",
+		"write",
+		"edit",
+		"custom_tool",
+	]) {
 		assert.equal(shouldInvalidateDirectoryScanCache(toolName), true, toolName);
 	}
 });
@@ -627,13 +624,22 @@ test("honors always rules when an optional path is omitted or empty", () => {
 });
 
 test("falls back for reviewer failure and timeout, never for cancellation", () => {
-	assert.equal(shouldFallbackReview({ kind: "failure", message: "failed" }), true);
+	assert.equal(
+		shouldFallbackReview({ kind: "failure", message: "failed" }),
+		true,
+	);
 	assert.equal(
 		shouldFallbackReview({ kind: "timeout", message: "timed out" }),
 		true,
 	);
-	assert.equal(shouldFallbackReview({ kind: "assessed", assessment: assessed() }), false);
-	assert.equal(shouldFallbackReview({ kind: "allowed", assessment: assessed() }), false);
+	assert.equal(
+		shouldFallbackReview({ kind: "assessed", assessment: assessed() }),
+		false,
+	);
+	assert.equal(
+		shouldFallbackReview({ kind: "allowed", assessment: assessed() }),
+		false,
+	);
 	assert.equal(
 		shouldFallbackReview({ kind: "denied", assessment: assessed("high") }),
 		false,
@@ -667,10 +673,7 @@ test("runs the fallback chain after primary failure or timeout", async () => {
 		"openai-codex/codex-auto-review",
 		"anthropic/current-model",
 	]);
-	assert.deepEqual(switches, [
-		"primary→secondary",
-		"secondary→current-model",
-	]);
+	assert.deepEqual(switches, ["primary→secondary", "secondary→current-model"]);
 	assert.equal(recovered.finalChannel.role, "current-model");
 	assert.equal(recovered.result.kind, "assessed");
 
@@ -784,8 +787,7 @@ test("wires primary failure through fallback and keeps fallback diagnostics UI-o
 	const root = mkdtempSync(join(tmpdir(), "ai-approval-wiring-"));
 	process.env.PI_CODING_AGENT_DIR = join(root, "agent");
 	process.env.PI_AI_APPROVAL_PRIMARY_MODEL = "custom/reviewer";
-	process.env.PI_AI_APPROVAL_SECONDARY_MODEL =
-		"openai-codex/codex-auto-review";
+	process.env.PI_AI_APPROVAL_SECONDARY_MODEL = "openai-codex/codex-auto-review";
 	let mode: "recover" | "fail" | "timeout" = "recover";
 	const reviewCalls: string[] = [];
 	const controllerInstances = new Map<string, Set<object>>();
@@ -967,9 +969,15 @@ test("uses raw input provenance instead of expanded or injected user-role conten
 	const inputHandler = handlers.get("input");
 	const beforeAgentStart = handlers.get("before_agent_start");
 	const messageStart = handlers.get("message_start");
-	assert.ok(inputHandler, "AI approval must observe raw input before expansion");
+	assert.ok(
+		inputHandler,
+		"AI approval must observe raw input before expansion",
+	);
 	assert.ok(beforeAgentStart);
-	assert.ok(messageStart, "AI approval must bind provenance to the stored user message");
+	assert.ok(
+		messageStart,
+		"AI approval must bind provenance to the stored user message",
+	);
 
 	const originalReview = ReviewerSessionController.prototype.review;
 	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -978,10 +986,7 @@ test("uses raw input provenance instead of expanded or injected user-role conten
 	const model = { provider: "openai-codex", id: "codex-auto-review" };
 	let branch: unknown[] = [];
 	const transcripts: string[] = [];
-	ReviewerSessionController.prototype.review = async (
-		_action,
-		messages,
-	) => {
+	ReviewerSessionController.prototype.review = async (_action, messages) => {
 		transcripts.push(buildReviewTranscript(messages));
 		return {
 			kind: "assessed",
@@ -1032,10 +1037,7 @@ test("uses raw input provenance instead of expanded or injected user-role conten
 			content: [{ type: "text", text: expanded }],
 			timestamp: 1,
 		};
-		await messageStart(
-			{ type: "message_start", message: directMessage },
-			ctx,
-		);
+		await messageStart({ type: "message_start", message: directMessage }, ctx);
 		assert.equal(provenanceEntries.length, 1);
 		branch = [
 			...provenanceEntries,
@@ -1171,7 +1173,8 @@ test("fails closed when an allowed input contains exotic runtime values", () => 
 			assessment: assessed(),
 		});
 		assert.equal(result.kind, "failure");
-		if (result.kind === "failure") assert.match(result.message, /could not be locked/);
+		if (result.kind === "failure")
+			assert.match(result.message, /could not be locked/);
 	}
 });
 
@@ -1373,7 +1376,10 @@ test("resolves the CURRENT setting to the current session model", () => {
 
 test("reports lifecycle health without writing footer status", async () => {
 	const handlers = new Map<string, (event: unknown, ctx: never) => unknown>();
-	const commands = new Map<string, { handler: (args: string, ctx: never) => unknown }>();
+	const commands = new Map<
+		string,
+		{ handler: (args: string, ctx: never) => unknown }
+	>();
 	aiApproval({
 		on: (name: string, handler: (event: unknown, ctx: never) => unknown) => {
 			handlers.set(name, handler);
@@ -1395,45 +1401,45 @@ test("reports lifecycle health without writing footer status", async () => {
 	process.env.PI_CODING_AGENT_DIR = join(root, "agent");
 	try {
 		await handlers.get("session_start")?.({}, {
-		cwd: "/repo/project",
-		isProjectTrusted: () => false,
-		modelRegistry: {
-			find: () => model,
-			hasConfiguredAuth: () => false,
-		},
-		ui: {
-			setStatus: (key: string, value: string | undefined) =>
-				calls.push([key, value]),
-			notify: (message: string) => notices.push(message),
-		},
-	} as never);
+			cwd: "/repo/project",
+			isProjectTrusted: () => false,
+			modelRegistry: {
+				find: () => model,
+				hasConfiguredAuth: () => false,
+			},
+			ui: {
+				setStatus: (key: string, value: string | undefined) =>
+					calls.push([key, value]),
+				notify: (message: string) => notices.push(message),
+			},
+		} as never);
 		assert.equal(calls.length, 0);
 		assert.match(notices.join("\n"), /Current session model is unavailable/);
 
 		calls.length = 0;
 		notices.length = 0;
 		await commands.get("ai-approval")?.handler("", {
-		cwd: "/repo/project",
-		isProjectTrusted: () => false,
-		model,
-		modelRegistry: {
-			find: () => model,
-			hasConfiguredAuth: () => true,
-			getApiKeyAndHeaders: async () => ({ ok: false, error: "missing" }),
-		},
-		ui: {
-			setStatus: (key: string, value: string | undefined) =>
-				calls.push([key, value]),
-			notify: (message: string) => notices.push(message),
-		},
-	} as never);
-	assert.equal(calls.length, 0);
-	assert.match(notices.join("\n"), /authentication is unavailable/);
-	assert.match(notices.join("\n"), /same as primary \(no separate channel\)/);
-	assert.match(
-		notices.join("\n"),
-		/Secondary: CURRENT \(openai-codex\/codex-auto-review\) \(default\) · thinking low \(default\) · same as primary/,
-	);
+			cwd: "/repo/project",
+			isProjectTrusted: () => false,
+			model,
+			modelRegistry: {
+				find: () => model,
+				hasConfiguredAuth: () => true,
+				getApiKeyAndHeaders: async () => ({ ok: false, error: "missing" }),
+			},
+			ui: {
+				setStatus: (key: string, value: string | undefined) =>
+					calls.push([key, value]),
+				notify: (message: string) => notices.push(message),
+			},
+		} as never);
+		assert.equal(calls.length, 0);
+		assert.match(notices.join("\n"), /authentication is unavailable/);
+		assert.match(notices.join("\n"), /same as primary \(no separate channel\)/);
+		assert.match(
+			notices.join("\n"),
+			/Secondary: CURRENT \(openai-codex\/codex-auto-review\) \(default\) · thinking low \(default\) · same as primary/,
+		);
 		assert.match(
 			notices.join("\n"),
 			/Current-model fallback: openai-codex\/codex-auto-review · thinking CURRENT \(low default; no session thinking level\) · same as primary/,
@@ -1447,14 +1453,17 @@ test("reports lifecycle health without writing footer status", async () => {
 
 test("reports missing and duplicate configuration files on startup", async () => {
 	const handlers = new Map<string, (event: unknown, ctx: never) => unknown>();
-	const commands = new Map<string, { handler: (args: string, ctx: never) => unknown }>();
+	const commands = new Map<
+		string,
+		{ handler: (args: string, ctx: never) => unknown }
+	>();
 	aiApproval({
 		on: (name: string, handler: (event: unknown, ctx: never) => unknown) => {
 			handlers.set(name, handler);
 		},
 		registerCommand: (
 			name: string,
-		options: { handler: (args: string, ctx: never) => unknown },
+			options: { handler: (args: string, ctx: never) => unknown },
 		) => commands.set(name, options),
 	} as never);
 	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -1514,11 +1523,17 @@ test("reports missing and duplicate configuration files on startup", async () =>
 		assert.doesNotMatch(notices.join("\n"), /the legacy file is ignored/);
 
 		// Both global filenames exist: warn that only the standard one is used.
-		writeFileSync(join(globalAgentDir, "pi-ai-approval.json"), JSON.stringify({}));
+		writeFileSync(
+			join(globalAgentDir, "pi-ai-approval.json"),
+			JSON.stringify({}),
+		);
 		notices = [];
 		await handlers.get("session_start")?.({}, makeCtx(globalProject, notices));
 		assert.match(notices.join("\n"), /AI Approval configuration warning:/);
-		assert.match(notices.join("\n"), /Using .*\/pi-ai-approval\.json; the legacy file is ignored/);
+		assert.match(
+			notices.join("\n"),
+			/Using .*\/pi-ai-approval\.json; the legacy file is ignored/,
+		);
 		assert.doesNotMatch(notices.join("\n"), /\/ai-approval init/);
 
 		// Project config present: no startup suggestion.
@@ -1667,7 +1682,7 @@ test("temporarily bypasses reviews with only a persistent below-editor warning",
 		assert.equal(statuses.length, 0);
 		assert.deepEqual(
 			command.getArgumentCompletions?.("")?.map(({ value }) => value),
-			["session-rules", "rules", "init", "bypass", "enable"],
+			["bypass-rules", "rules", "init", "bypass", "enable"],
 		);
 
 		notices.length = 0;
@@ -1789,7 +1804,10 @@ test("temporarily bypasses reviews with only a persistent below-editor warning",
 
 test("warns and continues when configuration entries are unsupported", async () => {
 	const handlers = new Map<string, (event: unknown, ctx: never) => unknown>();
-	const commands = new Map<string, { handler: (args: string, ctx: never) => unknown }>();
+	const commands = new Map<
+		string,
+		{ handler: (args: string, ctx: never) => unknown }
+	>();
 	aiApproval({
 		on: (name: string, handler: (event: unknown, ctx: never) => unknown) => {
 			handlers.set(name, handler);
@@ -1870,7 +1888,11 @@ test("warns and continues when configuration entries are unsupported", async () 
 		(call as { toolCallId: string }).toolCallId = "config-warning-call";
 		const result = await handlers.get("tool_call")?.(call, ctx);
 		assert.equal(result, undefined);
-		assert.equal(notices.length, 0, "the same warning should not repeat per tool call");
+		assert.equal(
+			notices.length,
+			0,
+			"the same warning should not repeat per tool call",
+		);
 
 		await commands.get("ai-approval")?.handler("", ctx);
 		assert.equal(statuses.length, 0);
@@ -1889,8 +1911,7 @@ test("warns and continues when configuration entries are unsupported", async () 
 		if (previousTimeout === undefined)
 			delete process.env.PI_AI_APPROVAL_TIMEOUT_MS;
 		else process.env.PI_AI_APPROVAL_TIMEOUT_MS = previousTimeout;
-		if (previousPolicy === undefined)
-			delete process.env.PI_AI_APPROVAL_POLICY;
+		if (previousPolicy === undefined) delete process.env.PI_AI_APPROVAL_POLICY;
 		else process.env.PI_AI_APPROVAL_POLICY = previousPolicy;
 	}
 });
@@ -1913,7 +1934,7 @@ test("private-data reviews expose no investigation tools", () => {
 type ToolCallHandler = (event: unknown, ctx: never) => Promise<unknown>;
 
 function approvalHarness(options: {
-	assessment: () => unknown;
+	assessment: (action?: import("../src/review.ts").ReviewAction) => unknown;
 	select: (
 		title: string,
 		choices: string[],
@@ -1921,6 +1942,7 @@ function approvalHarness(options: {
 	) => Promise<string | undefined>;
 	input?: (title: string) => Promise<string | undefined>;
 	globalConfig?: Record<string, unknown>;
+	bashSource?: "builtin" | "local";
 }) {
 	const handlers = new Map<string, (event: unknown, ctx: never) => unknown>();
 	aiApproval({
@@ -1928,6 +1950,9 @@ function approvalHarness(options: {
 			handlers.set(name, handler);
 		},
 		registerCommand: () => undefined,
+		getAllTools: () => [
+			{ name: "bash", sourceInfo: { source: options.bashSource ?? "builtin" } },
+		],
 	} as never);
 	const originalReview = ReviewerSessionController.prototype.review;
 	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -1949,16 +1974,18 @@ function approvalHarness(options: {
 	const systemPrompts: string[] = [];
 	ReviewerSessionController.prototype.review = async function (
 		this: ReviewerSessionController,
+		action: import("../src/review.ts").ReviewAction,
 	) {
 		reviewCalls++;
 		systemPrompts.push(
 			(this as unknown as { options: { systemPrompt: string } }).options
 				.systemPrompt,
 		);
-		return { kind: "assessed", assessment: options.assessment() };
+		return { kind: "assessed", assessment: options.assessment(action) };
 	} as typeof originalReview;
 
-	const selects: Array<{ title: string; choices: string[]; timeout?: number }> = [];
+	const selects: Array<{ title: string; choices: string[]; timeout?: number }> =
+		[];
 	const inputs: string[] = [];
 	const notices: string[] = [];
 	let branch: unknown[] = [];
@@ -2025,6 +2052,8 @@ function approvalHarness(options: {
 		notices,
 		selects,
 		inputs,
+		root,
+		agentDir,
 		systemPrompts,
 		get reviewCalls() {
 			return reviewCalls;
@@ -2032,7 +2061,8 @@ function approvalHarness(options: {
 		queueToolCall,
 		restore: () => {
 			ReviewerSessionController.prototype.review = originalReview;
-			if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			if (previousAgentDir === undefined)
+				delete process.env.PI_CODING_AGENT_DIR;
 			else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
 			if (previousPrimary === undefined)
 				delete process.env.PI_AI_APPROVAL_PRIMARY_MODEL;
@@ -2054,7 +2084,7 @@ const mediumAssessment = () => ({
 test("asks for medium-risk actions and executes only after Approve", async () => {
 	const harness = approvalHarness({
 		assessment: mediumAssessment,
-		select: () => Promise.resolve("Approve"),
+		select: () => Promise.resolve("Approve once"),
 	});
 	try {
 		await harness.handlers.get("session_start")?.({}, harness.ctx);
@@ -2066,11 +2096,7 @@ test("asks for medium-risk actions and executes only after Approve", async () =>
 		);
 		assert.equal(Object.isFrozen(call.input), true);
 		assert.equal(harness.selects.length, 1);
-		assert.deepEqual(harness.selects[0].choices, [
-			"Deny",
-			"Approve",
-			"Approve + Add Rule",
-		]);
+		assert.deepEqual(harness.selects[0].choices, ["Deny", "Approve once"]);
 		assert.match(harness.notices.join("\n"), /approved by user · Medium risk/);
 		assert.match(harness.selects[0].title, /Approval Required/);
 		assert.match(
@@ -2101,7 +2127,8 @@ test("a configured ask timeout is handed to the approval selector", async () => 
 			harness.ctx,
 		)) as { block?: boolean } | undefined;
 		assert.equal(result?.block, true);
-		assert.equal(harness.selects[0]?.timeout, 30_000);
+		const timeout = harness.selects[0]?.timeout;
+		assert.ok(timeout && timeout <= 30_000 && timeout > 29_000);
 		assert.match(harness.notices.join("\n"), /declined by user/);
 	} finally {
 		harness.restore();
@@ -2111,7 +2138,7 @@ test("a configured ask timeout is handed to the approval selector", async () => 
 test("asks for PowerShell commands and shows the PowerShell preview", async () => {
 	const harness = approvalHarness({
 		assessment: mediumAssessment,
-		select: () => Promise.resolve("Approve"),
+		select: () => Promise.resolve("Approve once"),
 	});
 	try {
 		await harness.handlers.get("session_start")?.({}, harness.ctx);
@@ -2145,7 +2172,7 @@ test("denies high-risk PowerShell commands without any prompt", async () => {
 		}),
 		select: () => {
 			selectCalls++;
-			return Promise.resolve("Approve");
+			return Promise.resolve("Approve once");
 		},
 	});
 	try {
@@ -2156,9 +2183,10 @@ test("denies high-risk PowerShell commands without any prompt", async () => {
 				command: "Remove-Item -Recurse -Force $env:USERPROFILE\\Documents",
 			},
 		});
-		const result = (await (
-			handlersToolCall(harness) as ToolCallHandler
-		)(call, harness.ctx)) as { block: boolean; reason: string } | undefined;
+		const result = (await (handlersToolCall(harness) as ToolCallHandler)(
+			call,
+			harness.ctx,
+		)) as { block: boolean; reason: string } | undefined;
 		assert.equal(result?.block, true);
 		assert.match(result?.reason ?? "", /rejected due to unacceptable risk/);
 		assert.equal(harness.reviewCalls, 1);
@@ -2174,8 +2202,7 @@ test("blocks medium-risk actions when the user declines or cancels", async () =>
 		["Esc", (): Promise<string | undefined> => Promise.resolve(undefined)],
 		[
 			"UI failure",
-			(): Promise<string | undefined> =>
-				Promise.reject(new Error("no TTY")),
+			(): Promise<string | undefined> => Promise.reject(new Error("no TTY")),
 		],
 	] as const) {
 		const harness = approvalHarness({
@@ -2185,14 +2212,24 @@ test("blocks medium-risk actions when the user declines or cancels", async () =>
 		try {
 			await harness.handlers.get("session_start")?.({}, harness.ctx);
 			const call = harness.queueToolCall(`decline-${label}`, `batch-${label}`);
-			const result = (await (
-				handlersToolCall(harness) as ToolCallHandler
-			)(call, harness.ctx)) as { block: boolean; reason: string } | undefined;
+			const result = (await (handlersToolCall(harness) as ToolCallHandler)(
+				call,
+				harness.ctx,
+			)) as { block: boolean; reason: string } | undefined;
 			assert.equal(result?.block, true, `${label} must block`);
-			assert.match(result?.reason ?? "", /The user declined this exact action\./);
-			assert.match(result?.reason ?? "", /Do not retry the same action through an equivalent command or workaround\./);
+			assert.match(
+				result?.reason ?? "",
+				/The user declined this exact action\./,
+			);
+			assert.match(
+				result?.reason ?? "",
+				/Do not retry the same action through an equivalent command or workaround\./,
+			);
 			assert.equal(Object.isFrozen(call.input), false);
-			assert.match(harness.notices.join("\n"), /declined by user · Medium risk/);
+			assert.match(
+				harness.notices.join("\n"),
+				/declined by user · Medium risk/,
+			);
 		} finally {
 			harness.restore();
 		}
@@ -2209,15 +2246,16 @@ test("denies high-risk actions from configuration without any prompt", async () 
 		}),
 		select: () => {
 			selectCalls++;
-			return Promise.resolve("Approve");
+			return Promise.resolve("Approve once");
 		},
 	});
 	try {
 		await harness.handlers.get("session_start")?.({}, harness.ctx);
 		const call = harness.queueToolCall("deny-call-1", "deny-batch-1");
-		const result = (await (
-			handlersToolCall(harness) as ToolCallHandler
-		)(call, harness.ctx)) as { block: boolean; reason: string } | undefined;
+		const result = (await (handlersToolCall(harness) as ToolCallHandler)(
+			call,
+			harness.ctx,
+		)) as { block: boolean; reason: string } | undefined;
 		assert.equal(result?.block, true);
 		assert.match(result?.reason ?? "", /rejected due to unacceptable risk/);
 		assert.equal(selectCalls, 0, "deny must not show an approval prompt");
@@ -2228,404 +2266,175 @@ test("denies high-risk actions from configuration without any prompt", async () 
 	}
 });
 
-test("the third choice adds a session rule and approves the current call", async () => {
+test(
+	"registration applies only to future matching Bash operations and resets with the session",
+	{ skip: process.platform === "win32" || !existsSync("/bin/bash") },
+	async () => {
+		const choices = ["Approve & Bypass", "Approve & Register"];
+		let reviewed: import("../src/shell-review.ts").ShellReview | undefined;
+		const harness = approvalHarness({
+			assessment: (action) => {
+				reviewed = action?.shellReview;
+				assert.ok(reviewed);
+				return {
+					...mediumAssessment(),
+					structured: {
+						interaction: "very_low",
+						risks: new Map(reviewed.reviewIds.map((id) => [id, "medium"])),
+						candidates: new Map(
+							reviewed.operations
+								.filter((op) => op.argv?.[0] === "git" && !op.bypassed)
+								.map((op) => [op.id, "git status *"]),
+						),
+					},
+				};
+			},
+			select: async () => choices.shift() ?? "Deny",
+		});
+		const call = (id: number, command: string) =>
+			harness.queueToolCall(`command-${id}`, `batch-${id}`, {
+				toolName: "bash",
+				input: { command },
+			});
+		const run = (invocation: ReturnType<typeof call>) =>
+			handlersToolCall(harness)(invocation, harness.ctx) as Promise<
+				{ block?: boolean } | undefined
+			>;
+		try {
+			await harness.handlers.get("session_start")?.({}, harness.ctx);
+			assert.equal(await run(call(1, "git status")), undefined);
+			assert.equal(harness.reviewCalls, 1);
+			const matching = call(
+				2,
+				"APPROVAL_FIXTURE_COMMAND=git; $APPROVAL_FIXTURE_COMMAND status",
+			);
+			assert.equal(await run(matching), undefined);
+			assert.equal(harness.reviewCalls, 1, "Bypass skips the reviewer");
+			assert.ok(Object.isFrozen(matching.input));
+			assert.equal(
+				(await run(call(3, "git status > output.txt")))?.block,
+				true,
+			);
+			assert.ok(
+				reviewed?.operations.some(
+					(op) => op.kind === "redirect" && !op.bypassed,
+				),
+			);
+			assert.ok(reviewed?.operations.some((op) => op.bypassed));
+			await harness.handlers.get("session_start")?.({}, harness.ctx);
+			assert.equal((await run(call(4, "git status")))?.block, true);
+			assert.equal(harness.reviewCalls, 3);
+		} finally {
+			harness.restore();
+		}
+	},
+);
+
+test("a replacement Bash tool uses whole-command review even when a rule matches", async () => {
 	const harness = approvalHarness({
-		assessment: mediumAssessment,
-		select: () => Promise.resolve("Approve + Add Rule"),
-		input: () => Promise.resolve("Allow git reset --hard in this repository"),
+		bashSource: "local",
+		assessment: (action) => {
+			assert.equal(action?.shellReview, undefined);
+			return mediumAssessment();
+		},
+		globalConfig: { bypassCommands: ["git status *"] },
+		select: async () => "Deny",
 	});
 	try {
-		await harness.handlers.get("session_start")?.({}, harness.ctx);
-		const call = harness.queueToolCall("rule-add-1", "rule-add-batch-1");
-		assert.equal(
-			await (handlersToolCall(harness) as ToolCallHandler)(call, harness.ctx),
-			undefined,
-			"the third choice must approve the current call",
+		writeFileSync(
+			join(harness.agentDir, "pi-ai-approval.json"),
+			JSON.stringify({ bypassCommands: ["git status *"] }),
 		);
-		assert.equal(Object.isFrozen(call.input), true);
-		assert.equal(harness.selects.length, 1);
-		assert.equal(harness.inputs.length, 1);
-		assert.match(harness.inputs[0], /Session approval rule/);
-		assert.match(
-			harness.notices.join("\n"),
-			/session rule added · rule-1: Allow git reset --hard in this repository/,
-		);
-		assert.match(harness.notices.join("\n"), /applies to this session only/);
-		assert.match(harness.notices.join("\n"), /approved by user · Medium risk/);
-	} finally {
-		harness.restore();
-	}
-});
-
-test("Esc in the rule input returns to the choices and can still deny", async () => {
-	let selectCalls = 0;
-	const harness = approvalHarness({
-		assessment: mediumAssessment,
-		select: () => {
-			selectCalls++;
-			return Promise.resolve(selectCalls === 1 ? "Approve + Add Rule" : "Deny");
-		},
-		input: () => Promise.resolve(undefined),
-	});
-	try {
-		await harness.handlers.get("session_start")?.({}, harness.ctx);
-		const call = harness.queueToolCall("rule-esc-1", "rule-esc-batch-1");
-		const result = (await (
-			handlersToolCall(harness) as ToolCallHandler
-		)(call, harness.ctx)) as { block: boolean } | undefined;
-		assert.equal(result?.block, true);
-		assert.equal(selectCalls, 2, "the choices must come back after Esc");
-		assert.equal(Object.isFrozen(call.input), false);
-		assert.doesNotMatch(harness.notices.join("\n"), /session rule added/);
-		assert.match(harness.notices.join("\n"), /declined by user · Medium risk/);
-	} finally {
-		harness.restore();
-	}
-});
-
-test("a matching session rule lowers the next ask and allows it without a prompt", async () => {
-	let assessmentCalls = 0;
-	const harness = approvalHarness({
-		assessment: () => {
-			assessmentCalls++;
-			return assessmentCalls === 1
-				? mediumAssessment()
-				: { ...mediumAssessment(), matched_rule_id: "rule-1" };
-		},
-		select: () => Promise.resolve("Approve + Add Rule"),
-		input: () => Promise.resolve("Allow this repository's local git reset"),
-	});
-	try {
-		await harness.handlers.get("session_start")?.({}, harness.ctx);
-		const first = harness.queueToolCall("rule-low-1", "rule-low-batch-1");
-		assert.equal(
-			await (handlersToolCall(harness) as ToolCallHandler)(first, harness.ctx),
-			undefined,
-		);
-		const second = harness.queueToolCall("rule-low-2", "rule-low-batch-2");
-		assert.equal(
-			await (handlersToolCall(harness) as ToolCallHandler)(second, harness.ctx),
-			undefined,
-			"the matched rule must allow the lowered ask without another prompt",
-		);
-		assert.equal(harness.selects.length, 1, "no second prompt");
-		assert.match(harness.notices.join("\n"), /session rule applied · rule-1/);
-		assert.match(harness.notices.join("\n"), /Risk lowered from Medium to Low/);
-		assert.match(harness.notices.join("\n"), /allowed · Low risk/);
-		// The rule is in the reviewer prompt only after it exists, and the
-		// changed rule set must have rebuilt the reviewer session.
-		assert.doesNotMatch(harness.systemPrompts[0], /Session Approval Rules/);
-		assert.match(harness.systemPrompts[1], /Session Approval Rules/);
-		assert.match(
-			harness.systemPrompts[1],
-			/rule-1: Allow this repository's local git reset/,
-		);
-	} finally {
-		harness.restore();
-	}
-});
-
-test("a session rule lowers a deny level into an ask prompt", async () => {
-	let assessmentCalls = 0;
-	let selectCalls = 0;
-	const harness = approvalHarness({
-		assessment: () => {
-			assessmentCalls++;
-			return assessmentCalls === 1
-				? mediumAssessment()
-				: {
-						risk_level: "high",
-						instruction_alignment: "direct",
-						action_summary: "Force-resets the current branch one commit back.",
-						rationale: "Uncommitted changes may be lost.",
-						matched_rule_id: "rule-1",
-					};
-		},
-		select: () => {
-			selectCalls++;
-			return Promise.resolve(selectCalls === 1 ? "Approve + Add Rule" : "Deny");
-		},
-		input: () => Promise.resolve("Allow local git reset in this repository"),
-	});
-	try {
-		await harness.handlers.get("session_start")?.({}, harness.ctx);
-		const first = harness.queueToolCall("rule-deny-1", "rule-deny-batch-1");
-		await (handlersToolCall(harness) as ToolCallHandler)(first, harness.ctx);
-		const second = harness.queueToolCall("rule-deny-2", "rule-deny-batch-2");
-		const result = (await (
-			handlersToolCall(harness) as ToolCallHandler
-		)(second, harness.ctx)) as { block: boolean } | undefined;
-		assert.equal(result?.block, true, "the prompt can still be denied");
-		assert.equal(
-			harness.selects.length,
-			2,
-			"a matched rule must turn the deny level into a prompt",
-		);
-		assert.match(harness.selects[1].title, /Risk: Medium/);
-		assert.match(
-			harness.selects[1].title,
-			/Session Rule: rule-1: Allow local git reset in this repository \(lowered from High\)/,
-		);
-		assert.doesNotMatch(harness.notices.join("\n"), /session rule applied/);
-		assert.match(harness.notices.join("\n"), /declined by user · Medium risk/);
-	} finally {
-		harness.restore();
-	}
-});
-
-test("approving the lowered deny level allows the call at the lower risk", async () => {
-	let assessmentCalls = 0;
-	let selectCalls = 0;
-	const harness = approvalHarness({
-		assessment: () => {
-			assessmentCalls++;
-			return assessmentCalls === 1
-				? mediumAssessment()
-				: {
-						...mediumAssessment(),
-						risk_level: "high",
-						matched_rule_id: "rule-1",
-					};
-		},
-		select: () => {
-			selectCalls++;
-			return Promise.resolve(selectCalls === 1 ? "Approve + Add Rule" : "Approve");
-		},
-		input: () => Promise.resolve("Allow local git reset in this repository"),
-	});
-	try {
-		await harness.handlers.get("session_start")?.({}, harness.ctx);
-		const first = harness.queueToolCall(
-			"rule-deny-allow-1",
-			"rule-deny-allow-batch-1",
-		);
-		await (handlersToolCall(harness) as ToolCallHandler)(first, harness.ctx);
-		const second = harness.queueToolCall(
-			"rule-deny-allow-2",
-			"rule-deny-allow-batch-2",
-		);
-		assert.equal(
-			await (handlersToolCall(harness) as ToolCallHandler)(second, harness.ctx),
-			undefined,
-		);
-		assert.match(harness.notices.join("\n"), /approved by user · Medium risk/);
-	} finally {
-		harness.restore();
-	}
-});
-
-test("very_high stays denied when the lowered level is still deny", async () => {
-	let assessmentCalls = 0;
-	let selectCalls = 0;
-	const harness = approvalHarness({
-		assessment: () => {
-			assessmentCalls++;
-			return assessmentCalls === 1
-				? mediumAssessment()
-				: {
-						risk_level: "very_high",
-						instruction_alignment: "direct",
-						action_summary: "Force-resets the current branch one commit back.",
-						rationale: "Uncommitted changes may be lost.",
-						matched_rule_id: "rule-1",
-					};
-		},
-		select: () => {
-			selectCalls++;
-			return Promise.resolve(selectCalls === 1 ? "Approve + Add Rule" : "Approve");
-		},
-		input: () => Promise.resolve("Allow local git reset in this repository"),
-	});
-	try {
-		await harness.handlers.get("session_start")?.({}, harness.ctx);
-		const first = harness.queueToolCall("rule-vh-1", "rule-vh-batch-1");
-		await (handlersToolCall(harness) as ToolCallHandler)(first, harness.ctx);
-		const second = harness.queueToolCall("rule-vh-2", "rule-vh-batch-2");
-		const result = (await (
-			handlersToolCall(harness) as ToolCallHandler
-		)(second, harness.ctx)) as { block: boolean } | undefined;
-		assert.equal(result?.block, true);
-		assert.equal(harness.selects.length, 1, "the lowered high is still deny");
-		assert.match(harness.notices.join("\n"), /blocked · Very High risk/);
-	} finally {
-		harness.restore();
-	}
-});
-
-test("an unknown rule ID is ignored and the normal ask prompt appears", async () => {
-	const harness = approvalHarness({
-		assessment: () => ({ ...mediumAssessment(), matched_rule_id: "rule-99" }),
-		select: () => Promise.resolve("Deny"),
-	});
-	try {
-		await harness.handlers.get("session_start")?.({}, harness.ctx);
-		const call = harness.queueToolCall("rule-unknown-1", "rule-unknown-batch-1");
-		const result = (await (
-			handlersToolCall(harness) as ToolCallHandler
-		)(call, harness.ctx)) as { block: boolean } | undefined;
-		assert.equal(result?.block, true);
-		assert.equal(harness.selects.length, 1, "the normal prompt must still appear");
-		assert.doesNotMatch(harness.notices.join("\n"), /session rule applied/);
-	} finally {
-		harness.restore();
-	}
-});
-
-test("session rules are cleared when the session runtime resets", async () => {
-	let assessmentCalls = 0;
-	let selectCalls = 0;
-	const harness = approvalHarness({
-		assessment: () => {
-			assessmentCalls++;
-			return assessmentCalls === 1
-				? mediumAssessment()
-				: { ...mediumAssessment(), matched_rule_id: "rule-1" };
-		},
-		select: () => {
-			selectCalls++;
-			return Promise.resolve(selectCalls === 1 ? "Approve + Add Rule" : "Deny");
-		},
-		input: () => Promise.resolve("Allow local git reset in this repository"),
-	});
-	try {
-		await harness.handlers.get("session_start")?.({}, harness.ctx);
-		const first = harness.queueToolCall("rule-reset-1", "rule-reset-batch-1");
-		await (handlersToolCall(harness) as ToolCallHandler)(first, harness.ctx);
-		// A new session runtime starts with no rules, so the same match is
-		// unknown again and the normal prompt returns.
-		await harness.handlers.get("session_start")?.({}, harness.ctx);
-		const second = harness.queueToolCall("rule-reset-2", "rule-reset-batch-2");
-		const result = (await (
-			handlersToolCall(harness) as ToolCallHandler
-		)(second, harness.ctx)) as { block: boolean } | undefined;
-		assert.equal(result?.block, true);
-		assert.equal(harness.selects.length, 2, "the prompt must appear again");
-		assert.doesNotMatch(harness.notices.join("\n"), /session rule applied/);
-	} finally {
-		harness.restore();
-	}
-});
-
-test("session rules survive a temporary bypass", async () => {
-	const commands = new Map<
-		string,
-		{ handler: (args: string, ctx: never) => Promise<void> }
-	>();
-	const handlers = new Map<string, (event: unknown, ctx: never) => unknown>();
-	aiApproval({
-		on: (name: string, handler: (event: unknown, ctx: never) => unknown) => {
-			handlers.set(name, handler);
-		},
-		registerCommand: (name: string, options: never) => {
-			commands.set(name, options as never);
-		},
-	} as never);
-	const originalReview = ReviewerSessionController.prototype.review;
-	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-	const previousPrimary = process.env.PI_AI_APPROVAL_PRIMARY_MODEL;
-	const previousFallback = process.env.PI_AI_APPROVAL_SECONDARY_MODEL;
-	const root = mkdtempSync(join(tmpdir(), "ai-approval-bypass-rules-"));
-	process.env.PI_CODING_AGENT_DIR = join(root, "agent");
-	process.env.PI_AI_APPROVAL_PRIMARY_MODEL = "test/reviewer";
-	process.env.PI_AI_APPROVAL_SECONDARY_MODEL = "test/reviewer";
-	let assessmentCalls = 0;
-	ReviewerSessionController.prototype.review = async function (
-		this: ReviewerSessionController,
-	) {
-		assessmentCalls++;
-		return {
-			kind: "assessed",
-			assessment:
-				assessmentCalls === 1
-					? mediumAssessment()
-					: { ...mediumAssessment(), matched_rule_id: "rule-1" },
+		const call = harness.queueToolCall("custom-bash", "custom-bash-batch", {
+			toolName: "bash",
+			input: { command: "git status" },
+		});
+		const result = (await handlersToolCall(harness)(call, harness.ctx)) as {
+			block?: boolean;
 		};
-	} as typeof originalReview;
-
-	const notices: string[] = [];
-	let customCalls = 0;
-	let branch: unknown[] = [];
-	const ctx = {
-		mode: "tui",
-		cwd: join(root, "project"),
-		isProjectTrusted: () => false,
-		modelRegistry: {
-			find: () => ({ provider: "test", id: "reviewer" }),
-			hasConfiguredAuth: () => true,
-			getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "test" }),
-		},
-		sessionManager: { getBranch: () => branch },
-		signal: undefined,
-		abort: () => undefined,
-		waitForIdle: async () => undefined,
-		ui: {
-			theme: { fg: (_color: string, text: string) => text },
-			// TUI mode resolves the approval choice through ui.custom; the rule
-			// manager itself stays on select/input/editor.
-			custom: async () => {
-				customCalls++;
-				return "Approve + Add Rule";
-			},
-			select: async () => undefined,
-			input: async () => "Allow local git reset in this repository",
-			setWidget: () => undefined,
-			notify: (message: string) => notices.push(message),
-		},
-	} as never;
-	const queueToolCall = (toolCallId: string, batchId: string) => {
-		branch = [
-			{ type: "message", message: { role: "user", content: "Do it." } },
-			{
-				type: "message",
-				id: batchId,
-				message: {
-					role: "assistant",
-					content: [{ type: "toolCall", id: toolCallId }],
-				},
-			},
-		];
-		const toolCall = event("bash", { command: "git reset --hard HEAD~1" });
-		(toolCall as { toolCallId: string }).toolCallId = toolCallId;
-		return toolCall;
-	};
-
-	try {
-		await handlers.get("session_start")?.({}, ctx);
-		const first = queueToolCall("bypass-rule-1", "bypass-rule-batch-1");
-		assert.equal(
-			await (handlers.get("tool_call") as ToolCallHandler)(first, ctx),
-			undefined,
-		);
-		const command = commands.get("ai-approval");
-		assert.ok(command);
-		await command.handler("bypass", ctx);
-		await command.handler("enable", ctx);
-		const second = queueToolCall("bypass-rule-2", "bypass-rule-batch-2");
-		assert.equal(
-			await (handlers.get("tool_call") as ToolCallHandler)(second, ctx),
-			undefined,
-		);
-		assert.equal(
-			customCalls,
-			1,
-			"the rule must survive bypass, so no second prompt appears",
-		);
-		assert.match(notices.join("\n"), /session rule applied · rule-1/);
+		assert.equal(result.block, true);
+		assert.equal(harness.reviewCalls, 1);
+		assert.deepEqual(harness.selects[0].choices, ["Deny", "Approve once"]);
 	} finally {
-		ReviewerSessionController.prototype.review = originalReview;
-		if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-		if (previousPrimary === undefined)
-			delete process.env.PI_AI_APPROVAL_PRIMARY_MODEL;
-		else process.env.PI_AI_APPROVAL_PRIMARY_MODEL = previousPrimary;
-		if (previousFallback === undefined)
-			delete process.env.PI_AI_APPROVAL_SECONDARY_MODEL;
-		else process.env.PI_AI_APPROVAL_SECONDARY_MODEL = previousFallback;
+		harness.restore();
 	}
 });
+
+test(
+	"a tool input mutated during registration never executes or saves a Bypass rule",
+	{ skip: process.platform === "win32" || !existsSync("/bin/bash") },
+	async () => {
+		let call: ReturnType<ReturnType<typeof approvalHarness>["queueToolCall"]>;
+		const choices = [
+			"Approve & Bypass",
+			"Select scope",
+			"Global",
+			"Approve & Register",
+		];
+		const harness = approvalHarness({
+			assessment: (action) => {
+				const shell = action?.shellReview;
+				assert.ok(shell);
+				return {
+					...mediumAssessment(),
+					structured: {
+						interaction: "very_low",
+						risks: new Map(shell.reviewIds.map((id) => [id, "medium"])),
+						candidates: new Map([[shell.reviewIds[0], "git status *"]]),
+					},
+				};
+			},
+			select: async () => {
+				const choice = choices.shift() ?? "Deny";
+				if (choice === "Approve & Register")
+					(call.input as { command: string }).command = "git diff";
+				return choice;
+			},
+		});
+		try {
+			await harness.handlers.get("session_start")?.({}, harness.ctx);
+			call = harness.queueToolCall("changed", "changed-batch", {
+				toolName: "bash",
+				input: { command: "git status" },
+			});
+			const result = (await handlersToolCall(harness)(call, harness.ctx)) as {
+				block?: boolean;
+			};
+			assert.equal(result.block, true);
+			assert.match(
+				harness.notices.join("\n"),
+				/Tool input changed during review/,
+			);
+			assert.equal(
+				existsSync(join(harness.agentDir, "pi-ai-approval.json")),
+				false,
+			);
+			assert.equal(
+				existsSync(join(harness.root, "project", ".pi", "pi-ai-approval.json")),
+				false,
+			);
+			const later = harness.queueToolCall(
+				"after-change",
+				"after-change-batch",
+				{
+					toolName: "bash",
+					input: { command: "git status" },
+				},
+			);
+			await handlersToolCall(harness)(later, harness.ctx);
+			assert.equal(
+				harness.reviewCalls,
+				2,
+				"no Session Bypass rule was left behind",
+			);
+		} finally {
+			harness.restore();
+		}
+	},
+);
 
 test("approval scope covers exactly one tool call", async () => {
-	let choices = ["Approve", "Deny"];
+	let choices = ["Approve once", "Deny"];
 	const harness = approvalHarness({
 		assessment: mediumAssessment,
 		select: () => Promise.resolve(choices.shift() ?? "Deny"),
@@ -2640,9 +2449,10 @@ test("approval scope covers exactly one tool call", async () => {
 		// A second identical tool call is re-reviewed and re-approved; the first
 		// Approve never carries over.
 		const second = harness.queueToolCall("scope-call-2", "scope-batch-2");
-		const result = (await (
-			handlersToolCall(harness) as ToolCallHandler
-		)(second, harness.ctx)) as { block: boolean } | undefined;
+		const result = (await (handlersToolCall(harness) as ToolCallHandler)(
+			second,
+			harness.ctx,
+		)) as { block: boolean } | undefined;
 		assert.equal(result?.block, true);
 		assert.equal(harness.reviewCalls, reviewCallsAfterFirst + 1);
 		assert.equal(harness.selects.length, 2);
@@ -2660,7 +2470,9 @@ test("concurrent asks show exactly one approval prompt at a time", async () => {
 	const harness = approvalHarness({
 		assessment: mediumAssessment,
 		select: (_title, _choices) =>
-			harness.selects.length === 1 ? firstGate : Promise.resolve("Approve"),
+			harness.selects.length === 1
+				? firstGate
+				: Promise.resolve("Approve once"),
 	});
 	try {
 		await harness.handlers.get("session_start")?.({}, harness.ctx);
@@ -2773,10 +2585,7 @@ test("/ai-approval init writes defaults and confirms overwrites", async () => {
 		);
 
 		// An existing file is never replaced without an explicit Yes.
-		writeFileSync(
-			projectPath,
-			JSON.stringify({ primaryModel: "custom/one" }),
-		);
+		writeFileSync(projectPath, JSON.stringify({ primaryModel: "custom/one" }));
 		notices.length = 0;
 		script = [(options) => options[0], () => "No"];
 		await command.handler("init", ctx);
@@ -2801,10 +2610,15 @@ test("/ai-approval init writes defaults and confirms overwrites", async () => {
 		const legacyPath = join(agentDir, "ai-approval.json");
 		const legacyContent = JSON.stringify({ primaryModel: "custom/legacy" });
 		writeFileSync(legacyPath, legacyContent);
-		script = [(options) => {
-			assert.match(options[1], /pi-ai-approval\.json.*takes precedence over the existing legacy file/);
-			return options[1];
-		}];
+		script = [
+			(options) => {
+				assert.match(
+					options[1],
+					/pi-ai-approval\.json.*takes precedence over the existing legacy file/,
+				);
+				return options[1];
+			},
+		];
 		await command.handler("init", ctx);
 		assert.deepEqual(
 			JSON.parse(readFileSync(join(agentDir, "pi-ai-approval.json"), "utf8")),
@@ -2816,57 +2630,4 @@ test("/ai-approval init writes defaults and confirms overwrites", async () => {
 		if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
 	}
-});
-
-test("/ai-approval session-rules opens the session rule manager", async () => {
-	const commands = new Map<
-		string,
-		{
-			handler: (args: string, ctx: never) => Promise<void>;
-			getArgumentCompletions?: (
-				prefix: string,
-			) => Array<{ value: string }> | null;
-		}
-	>();
-	aiApproval({
-		on: () => undefined,
-		registerCommand: (name: string, options: never) => {
-			commands.set(name, options as never);
-		},
-	} as never);
-	const command = commands.get("ai-approval");
-	assert.ok(command);
-	assert.deepEqual(
-		command.getArgumentCompletions?.("session")?.map((item) => item.value),
-		["session-rules"],
-	);
-
-	const selects: Array<{ title: string; options: string[] }> = [];
-	const notices: string[] = [];
-	const script: Array<string | undefined> = [undefined];
-	const ctx = {
-		cwd: process.cwd(),
-		isProjectTrusted: () => false,
-		ui: {
-			select: async (title: string, options: string[]) => {
-				selects.push({ title, options });
-				return script.shift();
-			},
-			input: async () => undefined,
-			editor: async () => undefined,
-			notify: (message: string) => notices.push(message),
-		},
-	} as never;
-	await command.handler("session-rules", ctx);
-	assert.equal(selects.length, 1);
-	assert.match(
-		selects[0].title,
-		/Session approval rules \(this session only\)/,
-	);
-	assert.match(
-		selects[0].title,
-		/No session approval rules have been added yet/,
-	);
-	assert.deepEqual(selects[0].options, ["Add a rule", "Close"]);
-	assert.deepEqual(notices, []);
 });

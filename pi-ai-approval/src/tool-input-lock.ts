@@ -1,9 +1,25 @@
+import { isDeepStrictEqual } from "node:util";
 import type { ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import type { ReviewResult } from "./gate.ts";
 
-export function lockReviewedToolInput(event: ToolCallEvent): void {
+export function snapshotToolInput(
+	event: ToolCallEvent,
+): ToolCallEvent["input"] {
+	const input = Object.getOwnPropertyDescriptor(event, "input");
+	if (!input || !("value" in input))
+		throw new Error("Tool input is not an own data property");
+	assertJsonLike(input.value);
+	return structuredClone(input.value);
+}
+
+export function lockReviewedToolInput(
+	event: ToolCallEvent,
+	snapshot?: ToolCallEvent["input"],
+): void {
 	const input = event.input;
 	deepFreezeJsonLike(input);
+	if (snapshot && !isDeepStrictEqual(structuredClone(input), snapshot))
+		throw new Error("Tool input changed during review");
 	const descriptor = Object.getOwnPropertyDescriptor(event, "input");
 	Object.defineProperty(event, "input", {
 		value: input,
@@ -16,12 +32,13 @@ export function lockReviewedToolInput(event: ToolCallEvent): void {
 export function lockAllowedToolInput<T extends ReviewResult>(
 	event: ToolCallEvent,
 	result: T,
+	snapshot?: ToolCallEvent["input"],
 ): T | Extract<ReviewResult, { kind: "failure" }> {
 	if (result.kind !== "allowed" && result.kind !== "user-approved") {
 		return result;
 	}
 	try {
-		lockReviewedToolInput(event);
+		lockReviewedToolInput(event, snapshot);
 		return result;
 	} catch (error) {
 		return {
@@ -108,7 +125,8 @@ function freezeJsonLike(value: unknown, seen = new WeakSet<object>()): void {
 	seen.add(value);
 	for (const key of Reflect.ownKeys(value)) {
 		const descriptor = Object.getOwnPropertyDescriptor(value, key);
-		if (descriptor && "value" in descriptor) freezeJsonLike(descriptor.value, seen);
+		if (descriptor && "value" in descriptor)
+			freezeJsonLike(descriptor.value, seen);
 	}
 	Object.freeze(value);
 }
