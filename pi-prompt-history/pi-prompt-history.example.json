@@ -1,0 +1,5 @@
+{
+  "historyLimit": 500,
+  "excludeSkillPrompts": false,
+  "excludeBashPrompts": false
+}

@@ -1,0 +1,57 @@
+{
+  "name": "@yuru7/pi-prompt-history",
+  "version": "0.1.0",
+  "description": "Shell-style prompt history extension for pi",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yuru7/my-pi-extensions.git",
+    "directory": "pi-prompt-history"
+  },
+  "homepage": "https://github.com/yuru7/my-pi-extensions/tree/main/pi-prompt-history#readme",
+  "bugs": {
+    "url": "https://github.com/yuru7/my-pi-extensions/issues"
+  },
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "prompt-history"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings",
+    "lint:fix": "oxlint --fix",
+    "format": "oxfmt index.ts src test fixtures package.json tsconfig.json README.md pi-prompt-history.example.json",
+    "format:check": "pnpm format --check",
+    "test": "node --test test/*.test.ts",
+    "test:pty": "python3 test/pty.py",
+    "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.7.0",
+    "@earendil-works/pi-tui": "^1.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "oxfmt": "^0.75.0",
+    "oxlint": "^1.90.0",
+    "typescript": "^7.0.2"
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "pi-prompt-history.example.json"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
