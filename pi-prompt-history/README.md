@@ -1,5 +1,7 @@
 # Pi Prompt History
 
+English | [日本語](./README_ja.md)
+
 Search and restore prompts from Pi sessions with Ctrl+R. The picker opens at the bottom of the terminal, with the newest match selected at the bottom of the list. Restoring a prompt does not submit it or execute a command.
 
 ## Install
