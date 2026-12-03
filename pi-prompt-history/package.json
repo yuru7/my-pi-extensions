@@ -47,9 +47,6 @@
     "pi-prompt-history.example.json"
   ],
   "engines": {
-    "node": ">=22.18.0"
-  },
-  "publishConfig": {
-    "access": "public"
+    "node": ">=22"
   }
 }
