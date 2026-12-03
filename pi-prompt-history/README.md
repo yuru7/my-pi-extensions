@@ -62,7 +62,7 @@ Blank prompts are always excluded. These settings filter only recall, not what P
 
 ## Development
 
-Run `pnpm install` and `pnpm check` for type checking, linting, formatting checks, and unit tests. `pnpm test:pty` additionally requires Python 3 and tmux; it runs real Pi instances with an isolated agent directory and an offline test provider in both TUI modes.
+Run `pnpm install` and `pnpm check` for type checking and unit tests. `pnpm test:pty` additionally requires Python 3 and tmux; it runs real Pi instances with an isolated agent directory and an offline test provider in both TUI modes.
 
 ## Credits and license
 
