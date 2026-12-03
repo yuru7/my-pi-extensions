@@ -9,7 +9,7 @@ import {
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { ReviewLevel } from "./config.ts";
-import { actionFromToolCall } from "./tool-actions.ts";
+import { actionFromToolCall, toolCallTargetsAgentAuth } from "./tool-actions.ts";
 
 export type ReviewerToolName = "read" | "grep" | "find" | "ls";
 
@@ -35,6 +35,7 @@ export function reviewerInvestigationTouchesPrivateData(
 	input: Record<string, unknown>,
 	cwd: string,
 ): boolean {
+	if (toolCallTargetsAgentAuth(toolName, input, cwd)) return true;
 	const action = actionFromToolCall(
 		{
 			toolName,

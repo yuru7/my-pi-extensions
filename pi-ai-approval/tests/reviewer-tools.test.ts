@@ -1,7 +1,7 @@
 // pi-lens-ignore: find-import-file-without-extension
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
@@ -23,8 +23,9 @@ test("configures guarded reviewer tools without enabling unrestricted built-ins"
 	assert.deepEqual(privateReview, { tools: [], noTools: "all" });
 });
 
-test("blocks classified private reviewer investigations while preserving narrow source access", () => {
-	const project = mkdtempSync(join(tmpdir(), "ai-approval-reviewer-tools-"));
+test("blocks classified private reviewer investigations while preserving narrow source access", (t) => {
+	const project = mkdtempSync(join(homedir(), "ai-approval-reviewer-tools-"));
+	t.after(() => rmSync(project, { recursive: true, force: true }));
 	mkdirSync(join(project, "src"));
 	writeFileSync(join(project, "src", "app.ts"), "export const ready = true;\n");
 	writeFileSync(join(project, ".env"), "TOKEN=test\n");
@@ -87,8 +88,9 @@ test("blocks classified private reviewer investigations while preserving narrow 
 	);
 });
 
-test("guarded reviewer definitions reject private reads before built-in execution", async () => {
-	const project = mkdtempSync(join(tmpdir(), "ai-approval-reviewer-read-"));
+test("guarded reviewer definitions reject private reads before built-in execution", async (t) => {
+	const project = mkdtempSync(join(homedir(), "ai-approval-reviewer-read-"));
+	t.after(() => rmSync(project, { recursive: true, force: true }));
 	const source = join(project, "app.ts");
 	const privateFile = join(project, ".env");
 	writeFileSync(source, "export const value = 1;\n");

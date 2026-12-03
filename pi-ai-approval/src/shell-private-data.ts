@@ -1,6 +1,12 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { classifyReadPath } from "./gate.ts";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import {
+	classifyReadPath,
+	isPrivateExemptScope,
+	pathPatternTargetsAgentAuth,
+	targetsAgentAuth,
+} from "./gate.ts";
 import {
 	PRIVATE_CONFIG_GLOB_DIRECTORY_CANDIDATES,
 	PRIVATE_GLOB_DIRECTORY_CANDIDATES,
@@ -18,12 +24,15 @@ export function commandReferencesPrivateData(
 	cwd: string,
 ): boolean {
 	const expanded = expandShellVariableReferences(command);
-	if (referencesDynamicPiPath(expanded)) return true;
+	if (referencesDynamicPiPath(expanded, cwd)) return true;
 
 	for (const token of shellEvidenceTokens(expanded)) {
 		for (const candidate of tokenValueCandidates(token)) {
 			if (!candidate) continue;
-			if (pathPatternReferencesPrivateData(candidate)) return true;
+			if (
+				pathPatternReferencesPrivateData(candidate) &&
+				!isPrivateExemptScope(candidate, cwd)
+			) return true;
 			if (
 				looksLikeLiteralPath(candidate) &&
 				classifyReadPath(candidate, cwd).private
@@ -55,6 +64,19 @@ export function looksLikePrivateGlob(glob: string): boolean {
 	return pathPatternReferencesPrivateData(glob);
 }
 
+export function commandTargetsAgentAuth(command: string, cwd: string): boolean {
+	return shellEvidenceTokens(expandShellVariableReferences(command)).some(
+		(token) => resolvedArgumentTargetsAgentAuth(token, cwd),
+	);
+}
+
+export function resolvedArgumentTargetsAgentAuth(value: string, cwd: string): boolean {
+	return tokenValueCandidates(value).some((candidate) =>
+		targetsAgentAuth(candidate, cwd) ||
+		(hasGlobSyntax(candidate) && pathPatternTargetsAgentAuth(candidate, cwd)),
+	);
+}
+
 /**
  * Expands home-directory references used by bash and PowerShell: `~`,
  * `$HOME`/`${HOME}`, and PowerShell `$env:NAME`/`${env:NAME}`. Known Windows
@@ -69,12 +91,15 @@ function expandShellVariableReferences(value: string): string {
 			(match, braced: string | undefined, plain: string | undefined) =>
 				profileVariableValue(braced ?? plain) ?? match,
 		)
-		.replace(/\$\{HOME\}|\$HOME/gi, homedir())
+		.replace(/\$\{PI_CODING_AGENT_DIR\}|\$PI_CODING_AGENT_DIR\b/g, () => getAgentDir())
+		.replace(/\$\{HOME\}|\$HOME\b/gi, () => homedir())
 		.replace(/(^|[\s'"=(])~(?=[\\/])/g, `$1${homedir()}`);
 }
 
 function profileVariableValue(name: string | undefined): string | undefined {
 	switch (name?.toUpperCase()) {
+		case "PI_CODING_AGENT_DIR":
+			return getAgentDir();
 		case "USERPROFILE":
 		case "HOME":
 			return homedir();
@@ -301,11 +326,15 @@ function expandBracePatterns(pattern: string, depth = 0): string[] {
 	);
 }
 
-function referencesDynamicPiPath(command: string): boolean {
-	const piTokens = command
-		.split(/[\s'"`;|&<>()]+/)
+function referencesDynamicPiPath(command: string, cwd: string): boolean {
+	const piTokens = shellEvidenceTokens(command)
+		.flatMap(tokenValueCandidates)
 		.filter((token) => token.toLowerCase().includes(".pi"));
-	if (piTokens.some((token) => /[*?\[\]{}$]/.test(token))) return true;
+	if (piTokens.some((token) => {
+		if (/[$`]/.test(token)) return true;
+		if (!hasGlobSyntax(token)) return false;
+		return !isPrivateExemptScope(token, cwd) || pathPatternTargetsAgentAuth(token, cwd);
+	})) return true;
 
 	const assignments = command.matchAll(
 		/(?:^|[;\s])([a-z_][a-z0-9_]*)\s*=\s*["']?([^;\s"']*\.pi[^;\s"']*)/gi,

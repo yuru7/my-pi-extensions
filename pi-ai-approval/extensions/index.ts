@@ -64,6 +64,7 @@ import {
 	reviewerToolsForAction,
 	shouldInvalidateDirectoryScanCache,
 	toolCallBatchInfo,
+	toolCallTargetsAgentAuth,
 } from "../src/tool-actions.ts";
 import {
 	lockAllowedToolInput,
@@ -94,7 +95,7 @@ export interface AiApprovalOptions {
 }
 
 /**
- * `/ai-approval init` asks a plain file-overwrite question, so it keeps its own
+ * `/pi-ai-approval init` asks a plain file-overwrite question, so it keeps its own
  * No/Yes wording instead of the tool approval choices.
  */
 const OVERWRITE_CONFIRMATION_CHOICES = ["No", "Yes"] as const;
@@ -160,7 +161,7 @@ export default function aiApproval(
 			[
 				ctx.ui.theme.fg(
 					"warning",
-					"⚠ AI Approval is BYPASSED — run /ai-approval enable",
+					"⚠ AI Approval is BYPASSED — run /pi-ai-approval enable",
 				),
 			],
 			{ placement: "belowEditor" },
@@ -279,7 +280,7 @@ export default function aiApproval(
 			else clearBypassWarning(ctx);
 			ctx.ui.notify(
 				nextActive
-					? "AI Approval is already temporarily bypassed. Run /ai-approval enable to restore protection."
+					? "AI Approval is already temporarily bypassed. Run /pi-ai-approval enable to restore protection."
 					: "AI Approval is already enabled.",
 				nextActive ? "warning" : "info",
 			);
@@ -297,7 +298,7 @@ export default function aiApproval(
 			ctx.ui.notify(
 				[
 					"AI Approval is temporarily BYPASSED.",
-					"Covered agent tool calls will proceed without automated review until /ai-approval enable.",
+					"Covered agent tool calls will proceed without automated review until /pi-ai-approval enable.",
 					"This does not grant the agent additional authorization, and the bypass resets automatically when the Pi session runtime reloads or is replaced.",
 				].join("\n"),
 				"warning",
@@ -315,7 +316,7 @@ export default function aiApproval(
 	};
 
 	/**
-	 * Writes the documented default configuration via `/ai-approval init`.
+	 * Writes the documented default configuration via `/pi-ai-approval init`.
 	 * The destination is chosen interactively and an existing file is never
 	 * overwritten without an explicit Yes (fail closed).
 	 */
@@ -408,7 +409,7 @@ export default function aiApproval(
 							"This project is currently untrusted, so the file applies once the project is trusted.",
 						]
 					: []),
-				"Run /ai-approval rules to check the effective settings.",
+				"Run /pi-ai-approval rules to check the effective settings.",
 			].join("\n"),
 			"info",
 		);
@@ -442,7 +443,7 @@ export default function aiApproval(
 		},
 	];
 
-	pi.registerCommand("ai-approval", {
+	pi.registerCommand("pi-ai-approval", {
 		description:
 			"Show AI approval status/rules or temporarily bypass/enable review",
 		getArgumentCompletions: (prefix) => {
@@ -487,6 +488,13 @@ export default function aiApproval(
 	});
 
 	pi.on("tool_call", async (event, ctx) => {
+		try {
+			if (toolCallTargetsAgentAuth(event.toolName, event.input, ctx.cwd)) {
+				return { block: true, reason: "Access to Pi's auth.json is blocked." };
+			}
+		} catch (error) {
+			return { block: true, reason: `Tool path could not be verified: ${error instanceof Error ? error.message : String(error)}` };
+		}
 		if (temporaryBypassActive) return;
 		const branch = ctx.sessionManager.getBranch();
 		const batch = toolCallBatchInfo(event.toolCallId, branch);

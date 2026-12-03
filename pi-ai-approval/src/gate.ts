@@ -6,7 +6,7 @@ import {
 	statSync,
 	type Dirent,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import {
 	basename,
 	dirname,
@@ -19,6 +19,7 @@ import {
 	win32,
 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { ReviewLevel } from "./config.ts";
 import type { DirectoryScanCache } from "./directory-scan-cache.ts";
 import {
@@ -269,10 +270,16 @@ export function shouldReviewMutation(path: string, cwd: string): boolean {
 	return target.outsideProject || target.sensitive;
 }
 
-function classifyAbsoluteReadPrivacy(absolutePath: string): {
-	private: boolean;
-	reasons: string[];
-} {
+function classifyAbsoluteReadPrivacy(
+	absolutePath: string,
+	paths = privacyPaths(),
+): { private: boolean; reasons: string[] } {
+	if (paths.auth.some((path) => samePath(path, absolutePath))) {
+		return { private: true, reasons: ["protected Pi credentials"] };
+	}
+	if (paths.exempt.some((root) => withinPath(root, absolutePath))) {
+		return { private: false, reasons: [] };
+	}
 	const normalizedSegments = absolutePath
 		.split(/[\\/]+/)
 		.filter(Boolean)
@@ -300,6 +307,87 @@ function classifyAbsoluteReadPrivacy(absolutePath: string): {
 			...(piPrivate ? ["private Pi data"] : []),
 		],
 	};
+}
+
+function withinPath(root: string, path: string): boolean {
+	return !isOutsideProject(path, root, isWindowsAbsolute(path));
+}
+
+function samePath(left: string, right: string): boolean {
+	return relative(left, right) === "";
+}
+
+function agentAuthPaths(): [configured: string, entry: string, target: string] {
+	const dir = resolve(getAgentDir());
+	const entry = join(canonicalizePath(dir), "auth.json");
+	return [join(dir, "auth.json"), entry, canonicalizePath(entry)];
+}
+
+function privacyPaths() {
+	const auth = agentAuthPaths();
+	const [, entry] = auth;
+	return {
+		auth,
+		exempt: [dirname(entry), canonicalizePath(resolve(tmpdir()))],
+	};
+}
+
+export function isPrivateExemptScope(path: string, cwd: string): boolean {
+	const { absolutePath } = resolveReviewPath(path, cwd);
+	const paths = privacyPaths();
+	return paths.exempt.some((root) => withinPath(root, absolutePath)) &&
+		!paths.auth.some((candidate) => samePath(candidate, absolutePath));
+}
+
+/** Independent of review levels and bypass, including aliases resolved by Pi. */
+export function targetsAgentAuth(path: string, cwd: string): boolean {
+	const lexical = resolve(normalizeReviewPath(cwd), normalizeReviewPath(path));
+	const resolved = resolveReviewPath(path, cwd).absolutePath;
+	return agentAuthPaths().some((auth) =>
+		samePath(lexical, auth) || samePath(resolved, auth),
+	);
+}
+
+/** A grep scope can read the credential file without naming it explicitly. */
+export function grepScopeIncludesAgentAuth(
+	path: string,
+	cwd: string,
+	glob?: string,
+): boolean {
+	const scope = resolveReviewPath(path, cwd).absolutePath;
+	return agentAuthPaths().some((candidate) => {
+		if (!withinPath(scope, candidate)) return false;
+		try {
+			if (!statSync(candidate).isFile()) return false;
+		} catch {
+			return false;
+		}
+		// Only allow a selector to exclude the file if its semantics are simple
+		// enough to agree with ripgrep. Match relative directory names too.
+		if (!glob || !/^[a-z0-9_.*?-]+$/i.test(glob)) return true;
+		return relative(scope, candidate).split(sep).some((part) =>
+			globMatches(part.toLowerCase(), glob.toLowerCase()),
+		);
+	});
+}
+
+/** Shell path patterns are checked against the configured credential path. */
+export function pathPatternTargetsAgentAuth(
+	pattern: string,
+	cwd: string,
+): boolean {
+	const absolute = resolve(
+		normalizeReviewPath(cwd), normalizeReviewPath(pattern),
+	);
+	const auth = agentAuthPaths();
+	for (const path of [absolute, canonicalizePath(absolute)]) {
+		try {
+			if (auth.some((candidate) => matchesGlob(candidate, path))) return true;
+		} catch {
+			// Not a supported glob; literal checks are performed separately.
+		}
+	}
+	return false;
 }
 
 // The branches deliberately mirror independent blacklist categories for auditability.
@@ -369,6 +457,7 @@ export function directoryListingMayContainPrivatePath(
 	entries.sort((left, right) =>
 		left.toLowerCase().localeCompare(right.toLowerCase()),
 	);
+	const paths = privacyPaths();
 	let visibleEntries = 0;
 	for (const entry of entries) {
 		if (visibleEntries >= limit) break;
@@ -379,7 +468,7 @@ export function directoryListingMayContainPrivatePath(
 			continue;
 		}
 		visibleEntries++;
-		if (classifyAbsoluteReadPrivacy(child).private) return true;
+		if (classifyAbsoluteReadPrivacy(child, paths).private) return true;
 	}
 	return false;
 }
@@ -407,6 +496,7 @@ export function directoryMayContainPrivatePath(
 	if (!rootStat.isDirectory()) {
 		return finish(root.private && globMatches(path, glob));
 	}
+	const paths = privacyPaths();
 	const pending = [{ directory: root.absolutePath, privateAncestor: root.private }];
 	const visited = new Set<string>();
 	let scanned = 0;
@@ -435,11 +525,11 @@ export function directoryMayContainPrivatePath(
 			// Names alone classify regular entries; only symlinks go through
 			// the resolving classifier so a link with an innocuous name
 			// pointing into private storage is never missed.
+			const target = entry.isSymbolicLink() ? canonicalizePath(child) : child;
 			const childPrivate =
-				current.privateAncestor ||
-				(entry.isSymbolicLink()
-					? classifyReadPath(child, cwd).private
-					: classifyAbsoluteReadPrivacy(child).private);
+				classifyAbsoluteReadPrivacy(target, paths).private ||
+				(current.privateAncestor &&
+					!paths.exempt.some((exempt) => withinPath(exempt, target)));
 			if (entry.isDirectory()) {
 				if (!GREP_SCOPE_SKIP_DIRECTORIES.has(entry.name.toLowerCase())) {
 					pending.push({ directory: child, privateAncestor: childPrivate });

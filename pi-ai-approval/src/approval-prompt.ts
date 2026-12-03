@@ -178,13 +178,13 @@ export function buildApprovalPrompt(
 	const document = (operation: string) =>
 		[
 			`**${riskText}**`,
-			["Review Information:", ...bullets].join("\n"),
 			[
 				`Operation (tool: ${sanitizePromptField(action.tool)}):`,
 				fencedCode(operation, language),
 			].join("\n\n"),
 			`Operation Summary:\n${sanitizePromptField(assessment.action_summary)}`,
 			`Reason:\n${sanitizePromptField(assessment.rationale)}`,
+			["Review Information:", ...bullets].join("\n"),
 		].join("\n\n");
 	const shell = shellCommandPreview(action);
 	const expandable = options.expandable === true && shell?.truncated === true;

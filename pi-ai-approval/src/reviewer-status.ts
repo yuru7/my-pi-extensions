@@ -75,7 +75,7 @@ export function syncReviewerRuntimeHealth(
 		!config.projectConfigPresent
 	) {
 		ctx.ui.notify(
-			`AI Approval configuration was not found. Built-in defaults are active. Run /ai-approval init to create ${CONFIG_FILE_NAME} (global) or a project configuration.`,
+			`AI Approval configuration was not found. Built-in defaults are active. Run /pi-ai-approval init to create ${CONFIG_FILE_NAME} (global) or a project configuration.`,
 			"warning",
 		);
 	}
@@ -237,12 +237,12 @@ export async function showApprovalConfiguration(
 					"very_high and critical cannot be configured to allow.",
 					"allow runs without confirmation; ask offers Deny (preselected) and Approve once, plus Approve & Bypass when eligible; deny blocks.",
 					"Command Bypass skips the intrinsic risk assessment for explicitly trusted Bash commands.",
-					"Run /ai-approval bypass-rules to view or change the rules.",
+					"Run /pi-ai-approval bypass-rules to view or change the rules.",
 				]
 			: [
 					"Reviews configured shell, private-read/search, and sensitive/out-of-project mutation actions before execution.",
 					"The reviewer classifies risk into six levels; riskActions config decides allow/ask/deny.",
-					"Run /ai-approval rules for the review matrix and risk actions.",
+					"Run /pi-ai-approval rules for the review matrix and risk actions.",
 				];
 	const unavailableBeforeSelected =
 		selectedIndex > 0
@@ -265,7 +265,7 @@ export async function showApprovalConfiguration(
 		[
 			`AI Approval · ${summaryLabel} · ${temporaryBypassActive ? "reviews disabled" : "fail-closed"}`,
 			temporaryBypassActive
-				? "Temporary bypass: active; covered agent tool calls are not being reviewed. Run /ai-approval enable to restore protection."
+				? "Temporary bypass: active; covered agent tool calls are not being reviewed. Run /pi-ai-approval enable to restore protection."
 				: "Temporary bypass: inactive",
 			`Primary: ${modelSettingDisplay(config.primaryModel, primaryChannel)} (${config.primaryModelSource}) · thinking ${thinkingSettingDisplay(config.primaryThinkingLevel ?? DEFAULT_REVIEWER_THINKING_LEVEL, primaryChannel, ctx.thinkingLevel)} (${config.primaryThinkingLevelSource ?? "default"}) · ${channelStatus(issues.get(primaryIdentity))}`,
 			`Secondary: ${modelSettingDisplay(config.secondaryModel, secondaryChannel)} (${config.secondaryModelSource}) · thinking ${thinkingSettingDisplay(config.secondaryThinkingLevel ?? DEFAULT_REVIEWER_THINKING_LEVEL, secondaryChannel, ctx.thinkingLevel)} (${config.secondaryThinkingLevelSource ?? "default"}) · ${secondaryStatus}`,

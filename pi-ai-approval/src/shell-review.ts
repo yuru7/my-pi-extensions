@@ -18,6 +18,8 @@ export interface Operation {
 	kind: string;
 	parent: number;
 	detail?: unknown;
+	/** Original text for user-facing references; not sent in operation lines. */
+	sourceText?: string;
 	argv?: readonly (string | undefined)[];
 	bypassed?: boolean;
 	structural?: boolean;
@@ -134,6 +136,7 @@ export function analyzeShell(
 	const operations: Operation[] = [];
 	let nodes = 0;
 	let parses = 0;
+	let currentSource = source;
 	const root = fresh();
 	const unsupported = (): never => {
 		throw new Error("Unsupported or limited Bash analysis");
@@ -274,6 +277,7 @@ export function analyzeShell(
 			node.append ? "+=" : "=",
 			value ?? { raw: node.value.text },
 		]);
+		op.sourceText = currentSource.slice(node.pos, node.end);
 		op.structural =
 			mode === "local" &&
 			clean &&
@@ -289,6 +293,9 @@ export function analyzeShell(
 		const operation = add(
 			node.type === "HereDoc" ? "heredoc" : "redirect",
 			parent,
+		);
+		operation.sourceText = currentSource.slice(
+			node.pos, node.type === "HereDoc" ? node.delimiter?.end : node.end,
 		);
 		if (typeof fd === "string") invalidate(state);
 		if (node.type === "HereDoc") {
@@ -397,6 +404,7 @@ export function analyzeShell(
 					break;
 				}
 				const operation = add("cmd", parent);
+				operation.sourceText = currentSource.slice(node.pos, node.end);
 				const head = word(node.name, state, operation.id);
 				const argv = [head];
 				const display: unknown[] = [head ?? { raw: node.name.text }];
@@ -561,7 +569,13 @@ export function analyzeShell(
 			return unsupported();
 		const script = parse(code);
 		validate(script, 0);
-		walk(script, state, parent);
+		const previousSource = currentSource;
+		currentSource = code;
+		try {
+			walk(script, state, parent);
+		} finally {
+			currentSource = previousSource;
+		}
 	}
 	try {
 		parseScript(source, root, 0);

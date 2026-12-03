@@ -103,7 +103,7 @@ def main() -> None:
             assert json.loads(project.read_text(encoding="utf-8"))[
                 "bypassCommands"
             ] == ["git status *"]
-            for keys in (b"/ai-approval bypass-rules\r", b"\x1b[B", b"\r"):
+            for keys in (b"/pi-ai-approval bypass-rules\r", b"\x1b[B", b"\r"):
                 send(keys)
             output = stream.decode(errors="replace")
             assert "Manage Command Bypass" in output

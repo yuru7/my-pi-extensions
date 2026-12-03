@@ -3,6 +3,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	rmSync,
 	readFileSync,
 	symlinkSync,
 	writeFileSync,
@@ -59,7 +60,7 @@ function assessed(risk_level: "low" | "medium" | "high" = "low") {
 	};
 }
 
-test("routes private read and grep paths to the reviewer", () => {
+test("routes private read and grep paths to the reviewer", (t) => {
 	const read = actionFromToolCall(
 		event("read", { path: ".env" }),
 		"/repo/project",
@@ -76,7 +77,8 @@ test("routes private read and grep paths to the reviewer", () => {
 	assert.equal(grep?.tool, "grep");
 	assert.equal(grep?.payload.pattern, "token");
 
-	const project = mkdtempSync(join(tmpdir(), "ai-approval-grep-"));
+	const project = mkdtempSync(join(homedir(), "ai-approval-grep-"));
+	t.after(() => rmSync(project, { recursive: true, force: true }));
 	writeFileSync(join(project, ".env"), "TOKEN=test");
 	const broad = actionFromToolCall(
 		event("grep", { pattern: "token" }),
@@ -113,7 +115,8 @@ test("routes private read and grep paths to the reviewer", () => {
 		assert.equal(broadGlob?.payload.private_data_read, true, glob);
 	}
 
-	const cleanProject = mkdtempSync(join(tmpdir(), "ai-approval-clean-grep-"));
+	const cleanProject = mkdtempSync(join(homedir(), "ai-approval-clean-grep-"));
+	t.after(() => rmSync(cleanProject, { recursive: true, force: true }));
 	writeFileSync(join(cleanProject, "app.ts"), "export const token = true;");
 	assert.equal(
 		actionFromToolCall(
@@ -346,8 +349,6 @@ test("does not route installed Pi package docs through private-read review", () 
 test("only marks known confidential Pi paths as private shell access", () => {
 	for (const command of [
 		"cat ~/.pi/agent/auth.json",
-		"cat $HOME/.pi/agent/settings.json",
-		"cat ~/.pi/agent/sessions/project/session.jsonl",
 		"cat ~/.pi/memory/memory.db",
 		"cat ~/.pi/agent/*",
 		"cat ~/.pi/agent/{auth.json,settings.json}",
@@ -364,6 +365,9 @@ test("only marks known confidential Pi paths as private shell access", () => {
 
 	for (const command of [
 		"cat ~/.pi/agent/npm/node_modules/@upstash/context7-pi/skills/context7-docs/SKILL.md",
+		"cat $HOME/.pi/agent/settings.json",
+		"cat ~/.pi/agent/sessions/project/session.jsonl",
+		"cat ~/.pi/agent/sessions/*.jsonl",
 		"cat ~/.pi/agent/skills/custom/SKILL.md",
 		"cat ~/.pi/agent/extensions/example/index.ts",
 	]) {
@@ -376,8 +380,9 @@ test("only marks known confidential Pi paths as private shell access", () => {
 	}
 });
 
-test("reviews recursive find scopes and directly visible private ls entries", () => {
-	const project = mkdtempSync(join(tmpdir(), "ai-approval-list-"));
+test("reviews recursive find scopes and directly visible private ls entries", (t) => {
+	const project = mkdtempSync(join(homedir(), "ai-approval-list-"));
+	t.after(() => rmSync(project, { recursive: true, force: true }));
 	writeFileSync(join(project, ".env"), "TOKEN=test");
 	for (const [toolName, input] of [
 		["find", { path: project, pattern: "*" }],
@@ -390,8 +395,9 @@ test("reviews recursive find scopes and directly visible private ls entries", ()
 	}
 });
 
-test("matches ls review scope to the direct entries Pi can return", () => {
-	const project = mkdtempSync(join(tmpdir(), "ai-approval-ls-direct-"));
+test("matches ls review scope to the direct entries Pi can return", (t) => {
+	const project = mkdtempSync(join(homedir(), "ai-approval-ls-direct-"));
+	t.after(() => rmSync(project, { recursive: true, force: true }));
 	const publicDirectory = join(project, "public");
 	const nestedDirectory = join(publicDirectory, "nested");
 	mkdirSync(publicDirectory);
@@ -413,9 +419,11 @@ test("matches ls review scope to the direct entries Pi can return", () => {
 	);
 });
 
-test("classifies ls direct entries by visible names instead of symlink targets", () => {
-	const project = mkdtempSync(join(tmpdir(), "ai-approval-ls-symlink-"));
-	const privateRoot = mkdtempSync(join(tmpdir(), "ai-approval-ls-private-"));
+test("classifies ls direct entries by visible names instead of symlink targets", (t) => {
+	const project = mkdtempSync(join(homedir(), "ai-approval-ls-symlink-"));
+	t.after(() => rmSync(project, { recursive: true, force: true }));
+	const privateRoot = mkdtempSync(join(homedir(), "ai-approval-ls-private-"));
+	t.after(() => rmSync(privateRoot, { recursive: true, force: true }));
 	const privateTarget = join(privateRoot, ".ssh");
 	mkdirSync(privateTarget);
 	writeFileSync(join(privateTarget, "id_rsa"), "private");
@@ -442,8 +450,9 @@ test("classifies ls direct entries by visible names instead of symlink targets",
 	);
 });
 
-test("matches ls privacy checks to its sorted result limit", () => {
-	const project = mkdtempSync(join(tmpdir(), "ai-approval-ls-limit-"));
+test("matches ls privacy checks to its sorted result limit", (t) => {
+	const project = mkdtempSync(join(homedir(), "ai-approval-ls-limit-"));
+	t.after(() => rmSync(project, { recursive: true, force: true }));
 	writeFileSync(join(project, "a.txt"), "public");
 	writeFileSync(join(project, "z.env.key"), "TOKEN=test");
 
@@ -462,7 +471,7 @@ test("matches ls privacy checks to its sorted result limit", () => {
 	);
 });
 
-test("invalidates cached directory scopes after potentially mutating tools", async () => {
+test("invalidates cached directory scopes after potentially mutating tools", async (t) => {
 	const handlers = new Map<string, (event: unknown, ctx: never) => unknown>();
 	const cache = new DirectoryScanCache({ ttlMs: 1_000, now: () => 0 });
 	aiApproval(
@@ -474,7 +483,8 @@ test("invalidates cached directory scopes after potentially mutating tools", asy
 		} as never,
 		{ directoryScanCache: cache },
 	);
-	const root = mkdtempSync(join(tmpdir(), "ai-approval-action-cache-"));
+	const root = mkdtempSync(join(homedir(), "ai-approval-action-cache-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const project = join(root, "project");
 	mkdirSync(project);
 	writeFileSync(join(project, "app.ts"), "export const token = true;");
@@ -956,7 +966,7 @@ test("wires primary failure through fallback and keeps fallback diagnostics UI-o
 	}
 });
 
-test("uses raw input provenance instead of expanded or injected user-role content", async () => {
+test("uses raw input provenance instead of expanded or injected user-role content", async (t) => {
 	type Handler = (event: unknown, ctx: never) => unknown;
 	const handlers = new Map<string, Handler>();
 	const provenanceEntries: unknown[] = [];
@@ -981,7 +991,8 @@ test("uses raw input provenance instead of expanded or injected user-role conten
 
 	const originalReview = ReviewerSessionController.prototype.review;
 	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-	const root = mkdtempSync(join(tmpdir(), "ai-approval-provenance-"));
+	const root = mkdtempSync(join(homedir(), "ai-approval-provenance-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
 	process.env.PI_CODING_AGENT_DIR = join(root, "agent");
 	const model = { provider: "openai-codex", id: "codex-auto-review" };
 	let branch: unknown[] = [];
@@ -1374,6 +1385,70 @@ test("resolves the CURRENT setting to the current session model", () => {
 	);
 });
 
+test("blocks Pi auth.json even when review is off or temporarily bypassed", async (t) => {
+	const handlers = new Map<string, (event: unknown, ctx: never) => unknown>();
+	const commands = new Map<string, { handler: (args: string, ctx: never) => unknown }>();
+	aiApproval({
+		on: (name: string, handler: (event: unknown, ctx: never) => unknown) =>
+			handlers.set(name, handler),
+		registerCommand: (name: string, options: { handler: (args: string, ctx: never) => unknown }) =>
+			commands.set(name, options),
+	} as never);
+	const root = mkdtempSync(join(tmpdir(), "ai-approval-protected-auth-"));
+	const agent = join(root, "custom-agent");
+	const auth = join(agent, "auth.json");
+	const alias = join(root, "agent-alias");
+	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agent;
+	t.after(() => {
+		if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+		rmSync(root, { recursive: true, force: true });
+	});
+	mkdirSync(agent);
+	writeFileSync(auth, "{}");
+	writeFileSync(join(agent, "pi-ai-approval.json"), JSON.stringify({ review: {
+		"bash.command": "off", "read.path": "off", "write.path": "off", "edit.path": "off",
+	} }));
+	symlinkSync(agent, alias, process.platform === "win32" ? "junction" : "dir");
+	const ctx = {
+		cwd: root,
+		mode: "tui",
+		waitForIdle: async () => undefined,
+		isProjectTrusted: () => false,
+		sessionManager: { getBranch: () => [] },
+		ui: {
+			notify: () => undefined,
+			setWidget: () => undefined,
+			theme: { fg: (_color: string, text: string) => text },
+		},
+	} as never;
+	const call = handlers.get("tool_call");
+	assert.ok(call);
+	assert.equal(commands.has("ai-approval"), false);
+	const bypass = commands.get("pi-ai-approval");
+	assert.ok(bypass);
+	const protectedCalls = [
+		event("read", { path: join(alias, "auth.json") }),
+		event("write", { path: auth, content: "{}" }),
+		event("edit", { path: auth, edits: [] }),
+		event("grep", { path: agent, pattern: "fixture", glob: "*.json" }),
+		event("bash", { command: `cat < "${auth}"` }),
+		event("bash", { command: `cat "${agent}"/*` }),
+		event("powershell", { command: `Get-Content '${auth}'` }),
+	];
+	for (const temporarilyBypassed of [false, true]) {
+		if (temporarilyBypassed) await bypass.handler("bypass", ctx);
+		for (const request of protectedCalls) {
+			assert.deepEqual(await call(request, ctx), {
+				block: true,
+				reason: "Access to Pi's auth.json is blocked.",
+			}, request.toolName);
+		}
+		assert.equal(await call(event("read", { path: join(agent, "settings.json") }), ctx), undefined);
+	}
+});
+
 test("reports lifecycle health without writing footer status", async () => {
 	const handlers = new Map<string, (event: unknown, ctx: never) => unknown>();
 	const commands = new Map<
@@ -1391,7 +1466,7 @@ test("reports lifecycle health without writing footer status", async () => {
 	} as never);
 	assert.equal(handlers.has("session_start"), true);
 	assert.equal(handlers.has("tool_call"), true);
-	assert.equal(commands.has("ai-approval"), true);
+	assert.equal(commands.has("pi-ai-approval"), true);
 	const calls: Array<[string, string | undefined]> = [];
 	const notices: string[] = [];
 	const model = { provider: "openai-codex", id: "codex-auto-review" };
@@ -1418,7 +1493,7 @@ test("reports lifecycle health without writing footer status", async () => {
 
 		calls.length = 0;
 		notices.length = 0;
-		await commands.get("ai-approval")?.handler("", {
+		await commands.get("pi-ai-approval")?.handler("", {
 			cwd: "/repo/project",
 			isProjectTrusted: () => false,
 			model,
@@ -1506,7 +1581,7 @@ test("reports missing and duplicate configuration files on startup", async () =>
 		process.env.PI_CODING_AGENT_DIR = join(missingRoot, "agent");
 		let notices: string[] = [];
 		await handlers.get("session_start")?.({}, makeCtx(missingProject, notices));
-		assert.match(notices.join("\n"), /\/ai-approval init/);
+		assert.match(notices.join("\n"), /\/pi-ai-approval init/);
 
 		// A legacy global config still counts as present.
 		const globalRoot = mkdtempSync(join(tmpdir(), "ai-approval-global-"));
@@ -1518,7 +1593,7 @@ test("reports missing and duplicate configuration files on startup", async () =>
 		process.env.PI_CODING_AGENT_DIR = globalAgentDir;
 		notices = [];
 		await handlers.get("session_start")?.({}, makeCtx(globalProject, notices));
-		assert.doesNotMatch(notices.join("\n"), /\/ai-approval init/);
+		assert.doesNotMatch(notices.join("\n"), /\/pi-ai-approval init/);
 
 		assert.doesNotMatch(notices.join("\n"), /the legacy file is ignored/);
 
@@ -1534,7 +1609,7 @@ test("reports missing and duplicate configuration files on startup", async () =>
 			notices.join("\n"),
 			/Using .*\/pi-ai-approval\.json; the legacy file is ignored/,
 		);
-		assert.doesNotMatch(notices.join("\n"), /\/ai-approval init/);
+		assert.doesNotMatch(notices.join("\n"), /\/pi-ai-approval init/);
 
 		// Project config present: no startup suggestion.
 		const projectRoot = mkdtempSync(join(tmpdir(), "ai-approval-project-"));
@@ -1547,19 +1622,19 @@ test("reports missing and duplicate configuration files on startup", async () =>
 		process.env.PI_CODING_AGENT_DIR = join(projectRoot, "agent");
 		notices = [];
 		await handlers.get("session_start")?.({}, makeCtx(projectDir, notices));
-		assert.doesNotMatch(notices.join("\n"), /\/ai-approval init/);
+		assert.doesNotMatch(notices.join("\n"), /\/pi-ai-approval init/);
 
 		// Re-enabling review must not repeat the missing-config suggestion.
 		process.env.PI_CODING_AGENT_DIR = join(missingRoot, "agent");
 		notices = [];
 		const ctx = makeCtx(missingProject, notices);
 		await handlers.get("session_start")?.({}, ctx);
-		assert.match(notices.join("\n"), /\/ai-approval init/);
+		assert.match(notices.join("\n"), /\/pi-ai-approval init/);
 		notices.length = 0;
-		await commands.get("ai-approval")?.handler("bypass", ctx);
+		await commands.get("pi-ai-approval")?.handler("bypass", ctx);
 		notices.length = 0;
-		await commands.get("ai-approval")?.handler("enable", ctx);
-		assert.doesNotMatch(notices.join("\n"), /\/ai-approval init/);
+		await commands.get("pi-ai-approval")?.handler("enable", ctx);
+		assert.doesNotMatch(notices.join("\n"), /\/pi-ai-approval init/);
 	} finally {
 		if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
@@ -1674,7 +1749,7 @@ test("temporarily bypasses reviews with only a persistent below-editor warning",
 			notify: (message: string) => notices.push(message),
 		},
 	} as never;
-	const command = commands.get("ai-approval");
+	const command = commands.get("pi-ai-approval");
 	assert.ok(command);
 
 	try {
@@ -1894,7 +1969,7 @@ test("warns and continues when configuration entries are unsupported", async () 
 			"the same warning should not repeat per tool call",
 		);
 
-		await commands.get("ai-approval")?.handler("", ctx);
+		await commands.get("pi-ai-approval")?.handler("", ctx);
 		assert.equal(statuses.length, 0);
 		assert.match(notices.join("\n"), /AI Approval · ready · config warnings/);
 		assert.match(notices.join("\n"), /invalid entries ignored/);
@@ -2509,7 +2584,7 @@ function handlersToolCall(harness: ReturnType<typeof approvalHarness>) {
 	return handler;
 }
 
-test("/ai-approval init writes defaults and confirms overwrites", async () => {
+test("/pi-ai-approval init writes defaults and confirms overwrites", async () => {
 	const commands = new Map<
 		string,
 		{
@@ -2556,7 +2631,7 @@ test("/ai-approval init writes defaults and confirms overwrites", async () => {
 	} as never;
 
 	try {
-		const command = commands.get("ai-approval");
+		const command = commands.get("pi-ai-approval");
 		assert.ok(command);
 
 		// Escaping the destination chooser cancels without writing anything.

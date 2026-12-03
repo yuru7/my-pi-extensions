@@ -164,10 +164,6 @@ test("builds the approval prompt title and body document", () => {
 		[
 			"**Risk: Medium**",
 			"",
-			"Review Information:",
-			`- Risk Assessor: ${assessor}`,
-			"- Instruction Alignment: direct",
-			"",
 			"Operation (tool: bash):",
 			"",
 			"```bash",
@@ -179,6 +175,10 @@ test("builds the approval prompt title and body document", () => {
 			"",
 			"Reason:",
 			"Uncommitted changes may be lost, so recovery costs more than a normal file edit.",
+			"",
+			"Review Information:",
+			`- Risk Assessor: ${assessor}`,
+			"- Instruction Alignment: direct",
 		].join("\n"),
 	);
 	assert.doesNotMatch(markdown, /Proceed\?/);

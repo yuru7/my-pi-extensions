@@ -68,7 +68,7 @@ When a reviewed command has a validated suggestion, choose **Approve & Bypass** 
 | Project | `.pi/pi-ai-approval.json` in the Pi session's working directory |
 | Global | `~/.pi/agent/pi-ai-approval.json` (or the configured Pi agent directory) |
 
-The three scopes are combined. Project rules are not inherited from parent directories. Use `/ai-approval bypass-rules` to list rules, add or edit lines, remove individual rules, or clear a scope after confirmation. This replaces `/ai-approval session-rules`; natural-language rules are no longer supported and are not migrated.
+The three scopes are combined. Project rules are not inherited from parent directories. Use `/pi-ai-approval bypass-rules` to list rules, add or edit lines, remove individual rules, or clear a scope after confirmation. This replaces the former `/ai-approval session-rules`; natural-language rules are no longer supported and are not migrated.
 
 ```json
 {
@@ -89,7 +89,7 @@ Command Bypass is not a sandbox. Project Bypass settings are trusted without a p
 
 The standard global configuration file is `~/.pi/agent/pi-ai-approval.json`. If it is absent, the extension reads `~/.pi/agent/ai-approval.json` instead. If both exist, the extension warns and reads only `pi-ai-approval.json`. It does not rename either file. The first Global Bypass save copies active legacy settings into the new standard file if needed, so existing policy settings remain effective.
 
-For trusted projects, the project configuration is still `.pi/ai-approval.json`. Project settings can only make the policy stricter; they cannot weaken it. If neither a global nor a project configuration exists, the extension warns on startup and suggests running `/ai-approval init` to create one; built-in defaults stay active until then.
+For trusted projects, the project configuration is still `.pi/ai-approval.json`. Project settings can only make the policy stricter; they cannot weaken it. If neither a global nor a project configuration exists, the extension warns on startup and suggests running `/pi-ai-approval init` to create one; built-in defaults stay active until then.
 
 ```json
 {
@@ -222,17 +222,19 @@ Rule keys are `<tool>.<parameter>`: `bash.command`/`powershell.command` route th
 
 "Private" is decided by a deterministic rule catalog: credential and secret files (`.env*`, key files, `auth.json`, token stores, browser login data, …), private directories outside the project (`.ssh`, `.gnupg`, `.aws`/`.kube`/cloud-CLI configs, browser profiles, Pi agent data, …) and, for the search tools, directory scopes or globs that may contain such files. For `write`/`edit`, "sensitive" additionally covers security-relevant in-project targets such as CI workflows, container/deploy manifests, dependency lockfiles, shell profiles, key material (`.pem`, `.key`, …) and sensitive directory segments (`.git`, `secrets`, `terraform`, `k8s`, …).
 
+Pi's global configuration directory (`getAgentDir()`) and the OS temporary directory (`tmpdir()`) are exempt from private classification. Outside-project and sensitive-mutation rules still apply. The global configuration directory's `auth.json` is protected: detected reads and writes are blocked before AI review, even if review is off or bypassed. Shell checks are best-effort path detection, not a sandbox for arbitrary shell code.
+
 `bash.command` and `powershell.command` are special: they route a command string rather than a path, so only `off` skips them — every other scope reviews each of those shell commands (commands that reference private data are reviewed in a restricted no-tool mode).
 
 Being reviewed does not mean being blocked: a reviewed call goes to the AI reviewer, which classifies its risk level, and your `riskActions` config then decides allow/ask/deny.
 
 ## Commands
 
-- `/ai-approval` — status: reviewer channels, timeout, config paths, warnings
-- `/ai-approval init` — write the default configuration file (chooses global/project; asks before overwriting an existing file)
-- `/ai-approval rules` — the review matrix and the effective risk actions
-- `/ai-approval bypass-rules` — manage Command Bypass rules for all three scopes
-- `/ai-approval bypass` / `/ai-approval enable` — temporarily disable/restore review (interactive TUI only, with a persistent warning)
+- `/pi-ai-approval` — status: reviewer channels, timeout, config paths, warnings
+- `/pi-ai-approval init` — write the default configuration file (chooses global/project; asks before overwriting an existing file)
+- `/pi-ai-approval rules` — the review matrix and the effective risk actions
+- `/pi-ai-approval bypass-rules` — manage Command Bypass rules for all three scopes
+- `/pi-ai-approval bypass` / `/pi-ai-approval enable` — temporarily disable/restore review (interactive TUI only, with a persistent warning)
 
 ## Install
 

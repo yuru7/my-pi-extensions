@@ -98,7 +98,7 @@ export const DEFAULT_REVIEW_RULES: Readonly<Record<string, ReviewLevel>> = {
 };
 
 /**
- * The documented default configuration, written by `/ai-approval init`. Every
+ * The documented default configuration, written by `/pi-ai-approval init`. Every
  * value mirrors the built-in defaults the extension uses when a setting is
  * absent, so the generated file is a safe, editable starting point.
  */
@@ -149,7 +149,7 @@ export interface ApprovalConfig {
 	askTimeoutSeconds: number | null;
 	policy?: string;
 	review: Record<string, ReviewLevel>;
-	/** Standard destination for /ai-approval init. */
+	/** Standard destination for /pi-ai-approval init. */
 	globalPath: string;
 	/** Selected global configuration path (the legacy path if used). */
 	globalConfigPath: string;

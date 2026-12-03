@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import {
 	mkdtempSync,
+	rmSync,
 	mkdirSync,
 	realpathSync,
 	symlinkSync,
@@ -259,6 +260,27 @@ test("requires review for common Linux, macOS, and Windows private locations", (
 	);
 });
 
+test("exempts the configured agent and OS temporary directories from private classification", (t) => {
+	const root = mkdtempSync(join(homedir(), "ai-approval-private-scope-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const agent = join(root, "agent");
+	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agent;
+	t.after(() => {
+		if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+	});
+	for (const path of [join(agent, ".env"), join(tmpdir(), "credentials.json")]) {
+		assert.equal(classifyReadPath(path, "/repo/project").private, false, path);
+		const mutation = classifyMutationPath(path, "/repo/project");
+		assert.equal(mutation.private, false, path);
+		assert.equal(mutation.outsideProject, true, path);
+		assert.equal(mutation.sensitive, true, path);
+	}
+	assert.equal(classifyReadPath(join(agent, "auth.json"), root).private, true);
+	assert.equal(classifyReadPath(join(`${agent}-other`, ".env"), root).private, true);
+});
+
 test("narrows Pi private reads to known confidential data", () => {
 	for (const path of [
 		"/home/test/.pi/settings.json",
@@ -284,16 +306,16 @@ test("narrows Pi private reads to known confidential data", () => {
 		"/home/test/.pi/pi-acp/session-map.json",
 		join(
 			homedir(),
-			".pi/agent/npm/node_modules/example/private/credentials.json",
+			".pi/npm/node_modules/example/private/credentials.json",
 		),
-		join(homedir(), ".pi/agent/npm/node_modules/example/.env"),
+		join(homedir(), ".pi/npm/node_modules/example/.env"),
 		join(
 			homedir(),
-			".pi/agent/npm/node_modules/example/credentials/account.json",
+			".pi/npm/node_modules/example/credentials/account.json",
 		),
 		join(
 			homedir(),
-			".pi/agent/npm/node_modules/example/.aws/config",
+			".pi/npm/node_modules/example/.aws/config",
 		),
 	]) {
 		assert.equal(classifyReadPath(path, "/repo/project").private, true, path);
@@ -331,14 +353,15 @@ test("narrows Pi private reads to known confidential data", () => {
 	);
 });
 
-test("keeps directory scan caching short-lived and memory-bounded", () => {
+test("keeps directory scan caching short-lived and memory-bounded", (t) => {
 	let now = 0;
 	const cache = new DirectoryScanCache({
 		ttlMs: 1_000,
 		maxEntries: 2,
 		now: () => now,
 	});
-	const first = mkdtempSync(join(tmpdir(), "ai-approval-scan-cache-first-"));
+	const first = mkdtempSync(join(homedir(), "ai-approval-scan-cache-first-"));
+	t.after(() => rmSync(first, { recursive: true, force: true }));
 	writeFileSync(join(first, "app.ts"), "export const value = true;");
 	assert.equal(
 		directoryMayContainPrivatePath(first, first, undefined, 10_000, cache),
@@ -488,8 +511,9 @@ test("flags private mutation targets from a single resolved lookup", () => {
 	assert.deepEqual(target.reasons, ["sensitive path"]);
 });
 
-test("detects private data reached through a symlink during directory scans", () => {
-	const root = mkdtempSync(join(tmpdir(), "ai-approval-scan-symlink-"));
+test("detects private data reached through a symlink during directory scans", (t) => {
+	const root = mkdtempSync(join(homedir(), "ai-approval-scan-symlink-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const project = join(root, "project");
 	const scope = join(project, "scope");
 	mkdirSync(scope, { recursive: true });

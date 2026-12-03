@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 // pi-lens-ignore: find-import-file-without-extension
 import {
 	isToolCallEventType,
@@ -10,14 +11,50 @@ import {
 	classifyReadPath,
 	directoryListingMayContainPrivatePath,
 	directoryMayContainPrivatePath,
+	grepScopeIncludesAgentAuth,
+	isPrivateExemptScope,
 	shouldReviewPath,
+	targetsAgentAuth,
 	type ReviewResult,
 } from "./gate.ts";
 import type { ReviewAction } from "./review.ts";
 import {
 	commandReferencesPrivateData,
+	commandTargetsAgentAuth,
+	resolvedArgumentTargetsAgentAuth,
 	looksLikePrivateGlob,
 } from "./shell-private-data.ts";
+import { analyzeShell } from "./shell-review.ts";
+
+export function toolCallTargetsAgentAuth(
+	tool: string,
+	input: Record<string, unknown>,
+	cwd: string,
+): boolean {
+	const path = typeof input.path === "string" ? input.path : undefined;
+	if (path && targetsAgentAuth(path, cwd)) return true;
+	if (tool === "grep") {
+		return grepScopeIncludesAgentAuth(
+			path || ".",
+			cwd,
+			typeof input.glob === "string" ? input.glob : undefined,
+		);
+	}
+	if (
+		(tool !== "bash" && tool !== "powershell") ||
+		typeof input.command !== "string"
+	) return false;
+	const command = input.command;
+	if (commandTargetsAgentAuth(command, cwd)) return true;
+	// Static Bash analysis can reveal paths assembled from literals or variables.
+	if (tool !== "bash" || !/[\\$'"`]/.test(command)) return false;
+	const shell = analyzeShell(command, [], false);
+	return shell?.operations.some(({ detail }) =>
+		Array.isArray(detail) && detail.some((value) =>
+			typeof value === "string" && resolvedArgumentTargetsAgentAuth(value, cwd),
+		),
+	) ?? false;
+}
 
 interface ToolCallBatchBranchEntry {
 	type: string;
@@ -190,7 +227,9 @@ function pathReadAction(
 				? input.pattern
 				: undefined;
 	const privateSelector =
-		typeof selector === "string" && looksLikePrivateGlob(selector);
+		typeof selector === "string" &&
+		looksLikePrivateGlob(selector) &&
+		!isPrivateExemptScope(resolve(target.absolutePath, selector), cwd);
 	const privateScope =
 		tool === "ls"
 			? directoryListingMayContainPrivatePath(
