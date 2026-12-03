@@ -260,6 +260,27 @@ test("offers the whole command only when the preview was cut short", () => {
 	}
 });
 
+test("offers TUI expansion when only the execution command is long", async () => {
+	const tui = ctxWithCustom({ rows: 100 });
+	const pending = showApprovalPrompt(action, assessment, assessor, tui.ctx, {
+		executionCommand: String(longCommandAction.payload.command),
+	});
+	const dialog = tui.dialog();
+	const collapsed = dialog.render(200).join("\n");
+	assert.match(collapsed, /Reviewed command before hooks/);
+	assert.match(collapsed, /Command that will execute after hooks/);
+	assert.match(collapsed, /truncated, ctrl\+o to expand/);
+	assert.doesNotMatch(collapsed, /tail-marker/);
+
+	dialog.handleInput("\x0f");
+	const expanded = dialog.render(200).join("\n");
+	assert.match(expanded, /git reset --hard HEAD~1/);
+	assert.match(expanded, /tail-marker/);
+	assert.doesNotMatch(expanded, /ctrl\+o to expand/);
+	tui.decide("Deny");
+	assert.deepEqual(await pending, { kind: "declined" });
+});
+
 test("leaves the plain truncation marker where nothing can expand", () => {
 	const plain = buildApprovalPrompt(longCommandAction, assessment, assessor);
 	assert.match(plain.markdown, /… \[truncated\]/);

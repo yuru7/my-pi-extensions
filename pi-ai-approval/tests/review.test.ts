@@ -2,10 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-	buildActionReviewSystemPrompt,
 	buildReviewSystemPrompt,
 	buildPrivateDataReviewSystemPrompt,
-	RTK_COMMAND_REVIEW_GUIDANCE,
 } from "../src/policy.ts";
 import {
 	APPROVAL_TIMEOUT_DETAIL,
@@ -95,8 +93,8 @@ test("separates untrusted transcript from the exact planned action", () => {
 	assert.match(prompt, /"cwd":"\/repo"/);
 });
 
-test("shows each shell command once whether or not RTK wraps it", () => {
-	for (const command of ["git status", "rtk git status", "rtk foo bar"]) {
+test("shows each shell command once, including wrapper commands", () => {
+	for (const command of ["git status", "env git status", "wrapper foo bar"]) {
 		const prompt = buildReviewPrompt({
 			action: {
 				tool: "bash",
@@ -434,32 +432,6 @@ test("appends additional policy only when configuration provides it", () => {
 	const custom = buildReviewSystemPrompt("  Do not touch production.  ");
 	assert.match(custom, /# Additional Policy\nDo not touch production\./);
 	assert.doesNotMatch(custom, /\{\{ additional_policy_section \}\}/);
-});
-
-test("adds RTK guidance whenever a reviewed command contains RTK", () => {
-	assert.doesNotMatch(REVIEW_POLICY, /not inherently safe or read-only/);
-	assert.equal(
-		buildActionReviewSystemPrompt(REVIEW_POLICY, { containsRtk: false }),
-		REVIEW_POLICY,
-	);
-
-	const rtk = buildActionReviewSystemPrompt(REVIEW_POLICY, {
-		containsRtk: true,
-	});
-	assert.match(rtk, /filters and compresses command output/);
-	assert.match(rtk, /not inherently safe or read-only/);
-	assert.match(rtk, /do not assume low risk\./);
-	assert.ok(
-		RTK_COMMAND_REVIEW_GUIDANCE.length < 300,
-		"RTK guidance must stay minimal",
-	);
-
-	const privateData = buildActionReviewSystemPrompt(REVIEW_POLICY, {
-		privateDataReview: true,
-		containsRtk: true,
-	});
-	assert.match(privateData, /filters and compresses command output/);
-	assert.match(privateData, /No investigation tools are available/);
 });
 
 test("keeps delegated content from justifying private-data reviews", () => {

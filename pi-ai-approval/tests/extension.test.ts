@@ -216,13 +216,13 @@ test("marks obvious shell private-data access for high authorization", () => {
 	}
 });
 
-test("keeps RTK-wrapped private-data access under review", () => {
+test("keeps private-data access inside wrappers under review", () => {
 	for (const command of [
-		"rtk read ~/.ssh/id_rsa",
-		"rtk read $HOME/.ssh/id_rsa",
-		"rtk grep token ~/.ssh",
-		"rtk find ~/.aws -name credentials",
-		"echo hi && rtk read ~/.ssh/id_rsa",
+		"wrapper cat ~/.ssh/id_rsa",
+		"wrapper cat $HOME/.ssh/id_rsa",
+		"wrapper grep token ~/.ssh",
+		"wrapper find ~/.aws -name credentials",
+		"echo hi && wrapper cat ~/.ssh/id_rsa",
 	]) {
 		const action = actionFromToolCall(
 			event("bash", { command }),
@@ -233,8 +233,8 @@ test("keeps RTK-wrapped private-data access under review", () => {
 	}
 
 	for (const command of [
-		"rtk read $env:USERPROFILE\\.ssh\\id_rsa",
-		"rtk grep token C:\\Users\\test\\.aws\\credentials",
+		"wrapper cat $env:USERPROFILE\\.ssh\\id_rsa",
+		"wrapper grep token C:\\Users\\test\\.aws\\credentials",
 	]) {
 		const action = actionFromToolCall(
 			event("powershell", { command }),
@@ -245,20 +245,11 @@ test("keeps RTK-wrapped private-data access under review", () => {
 	}
 
 	const ordinary = actionFromToolCall(
-		event("bash", { command: "rtk read src/policy.ts --max-lines 5" }),
+		event("bash", { command: "wrapper cat src/policy.ts --max-lines 5" }),
 		"/repo/project",
 		{ ...DEFAULT_REVIEW_RULES },
 	);
 	assert.equal(ordinary?.payload.private_data_read, false);
-});
-
-test("keeps the RTK command to execute unchanged", () => {
-	const input = Object.freeze({ command: "rtk git commit -m test" });
-	const action = actionFromToolCall(event("bash", input), "/repo/project", {
-		...DEFAULT_REVIEW_RULES,
-	});
-	assert.equal(action?.payload.command, "rtk git commit -m test");
-	assert.equal(input.command, "rtk git commit -m test");
 });
 
 test("shares structured private-path rules with shell literals and globs", () => {
@@ -2104,6 +2095,7 @@ function approvalHarness(options: {
 			toolName: "bash",
 			input: { command: "git reset --hard HEAD~1" },
 		},
+		originalCalls: unknown[] = [{ type: "toolCall", id: toolCallId }],
 	) => {
 		branch = [
 			{ type: "message", message: { role: "user", content: "Do it." } },
@@ -2112,7 +2104,7 @@ function approvalHarness(options: {
 				id: batchId,
 				message: {
 					role: "assistant",
-					content: [{ type: "toolCall", id: toolCallId }],
+					content: originalCalls,
 				},
 			},
 		];
@@ -2183,6 +2175,151 @@ test("asks for medium-risk actions and executes only after Approve", async () =>
 		assert.match(harness.selects[0].title, /\$ git reset --hard HEAD~1/);
 		assert.match(harness.selects[0].title, /Force-resets the current branch/);
 		assert.equal(harness.selects[0].timeout, undefined);
+	} finally {
+		harness.restore();
+	}
+});
+
+function transcriptCall(id: string, name: string, command: unknown) {
+	return { type: "toolCall", id, name, arguments: { command } };
+}
+
+test("reviews the original only when enabled and locks the rewritten input for execution", async (t) => {
+	for (const enabled of [undefined, false, true]) {
+		for (const tool of ["bash", "powershell"]) {
+			const original = tool === "bash" ? "git status" : "Get-Location";
+			const live = tool === "bash" ? "wrapper git status" : "wrapper Get-Location";
+			const harness = approvalHarness({
+				bashSource: "local",
+				globalConfig: { reviewOriginalCommand: enabled },
+				assessment: (action) => {
+					assert.equal(action?.payload.command, enabled ? original : live);
+					return mediumAssessment();
+				},
+				select: async () => "Approve once",
+			});
+			t.after(() => rmSync(harness.root, { recursive: true, force: true }));
+			try {
+				const input = { command: original };
+				const call = harness.queueToolCall("rewrite", "batch", { toolName: tool, input }, [
+					transcriptCall("rewrite", tool, original),
+				]);
+				// Simulate an earlier tool_call hook after Pi cloned the transcript arguments.
+				input.command = live;
+				assert.equal(await handlersToolCall(harness)(call, harness.ctx), undefined);
+				assert.equal(harness.reviewCalls, 1);
+				assert.equal(call.input, input);
+				assert.equal(input.command, live);
+				assert.ok(Object.isFrozen(input));
+				assert.equal(Object.getOwnPropertyDescriptor(call, "input")?.writable, false);
+				const prompt = harness.selects[0]?.title ?? "";
+				assert.ok(prompt.includes(live));
+				assert.equal(prompt.includes("Reviewed command before hooks"), enabled === true);
+				if (enabled) assert.match(prompt, /Command that will execute after hooks:/);
+			} finally {
+				harness.restore();
+			}
+		}
+	}
+});
+
+test("falls back to live input without a unique matching original shell call", async (t) => {
+	const harness = approvalHarness({
+		bashSource: "local",
+		globalConfig: { reviewOriginalCommand: true },
+		assessment: (action) => {
+			assert.equal(action?.payload.command, "echo live");
+			return assessed();
+		},
+		select: async () => "Deny",
+	});
+	t.after(() => rmSync(harness.root, { recursive: true, force: true }));
+	const original = transcriptCall("rewrite", "bash", "echo original");
+	try {
+		for (const [index, originals] of [
+			[],
+			[transcriptCall("other", "bash", "echo original")],
+			[transcriptCall("rewrite", "powershell", "echo original")],
+			[transcriptCall("rewrite", "bash", null)],
+			[original, original],
+			[original],
+		].entries()) {
+			const call = harness.queueToolCall("rewrite", `batch-${index}`, {
+				toolName: "bash", input: { command: "echo live" },
+			}, originals);
+			if (index === 5) Object.assign(call, { parentToolCallId: "parent" });
+			assert.equal(await handlersToolCall(harness)(call, harness.ctx), undefined);
+		}
+		assert.equal(harness.reviewCalls, 6);
+	} finally {
+		harness.restore();
+	}
+});
+
+test(
+	"rewrites cannot match or register bypass rules in original-command mode",
+	{ skip: process.platform === "win32" || !existsSync("/bin/bash") },
+	async (t) => {
+		const harness = approvalHarness({
+			globalConfig: { reviewOriginalCommand: true, bypassCommands: ["git status"] },
+			assessment: (action) => {
+				const shell = action?.shellReview;
+				assert.equal(action?.payload.command, "git status");
+				assert.ok(shell);
+				return {
+					...mediumAssessment(),
+					structured: {
+						interaction: "very_low",
+						risks: new Map(shell.reviewIds.map((id) => [id, "medium"])),
+						candidates: new Map(shell.reviewIds.map((id) => [id, "git status *"])),
+					},
+				};
+			},
+			select: async () => "Deny",
+		});
+		t.after(() => rmSync(harness.root, { recursive: true, force: true }));
+		try {
+			const call = harness.queueToolCall("rewrite", "batch", {
+				toolName: "bash", input: { command: "wrapper git status" },
+			}, [transcriptCall("rewrite", "bash", "git status")]);
+			const result = await handlersToolCall(harness)(call, harness.ctx) as { block?: boolean };
+			assert.equal(result.block, true);
+			assert.equal(harness.reviewCalls, 1);
+			assert.deepEqual(harness.selects[0]?.choices, ["Deny", "Approve once"]);
+		} finally {
+			harness.restore();
+		}
+	},
+);
+
+test("original-command review preserves auth.json and private-data checks on rewritten input", async (t) => {
+	const privateCommand = "p=~/.ssh/id_rsa; cat \"$p\"";
+	const harness = approvalHarness({
+		globalConfig: { reviewOriginalCommand: true },
+		assessment: (action) => {
+			assert.equal(action?.payload.command, privateCommand);
+			assert.equal(action?.payload.private_data_read, true);
+			assert.deepEqual(reviewerToolsForAction(action!), []);
+			return assessed("high");
+		},
+		select: async () => "Deny",
+	});
+	t.after(() => rmSync(harness.root, { recursive: true, force: true }));
+	try {
+		const checkedInput = `cat "${join(harness.agentDir, "auth.json")}"`;
+		for (const [index, [original, live]] of [
+			["echo safe", checkedInput],
+			[checkedInput, "echo safe"],
+			["echo safe", privateCommand],
+		].entries()) {
+			const call = harness.queueToolCall(`rewrite-${index}`, `batch-${index}`, {
+				toolName: "bash", input: { command: live },
+			}, [transcriptCall(`rewrite-${index}`, "bash", original)]);
+			const result = await handlersToolCall(harness)(call, harness.ctx) as { block?: boolean; reason?: string };
+			assert.equal(result?.block, true);
+			if (index < 2) assert.match(result.reason ?? "", /auth\.json is blocked/);
+		}
+		assert.equal(harness.reviewCalls, 1);
 	} finally {
 		harness.restore();
 	}

@@ -31,7 +31,7 @@ import {
 	syncReviewerRuntimeHealth,
 } from "../src/reviewer-status.ts";
 import {
-	buildActionReviewSystemPrompt,
+	buildPrivateDataReviewSystemPrompt,
 	buildReviewSystemPrompt,
 } from "../src/policy.ts";
 import {
@@ -49,7 +49,6 @@ import {
 	STRUCTURED_REVIEW_GUIDANCE,
 } from "../src/structured-review.ts";
 import type { ReviewAction, ReviewMessage } from "../src/review.ts";
-import { shellActionContainsRtk } from "../src/rtk-detection.ts";
 import {
 	buildReviewerChannels,
 	reviewerChannelIdentity,
@@ -61,6 +60,7 @@ import {
 import { ReviewerSessionController } from "../src/reviewer-session.ts";
 import {
 	actionFromToolCall,
+	originalShellCommand,
 	reviewerToolsForAction,
 	shouldInvalidateDirectoryScanCache,
 	toolCallBatchInfo,
@@ -505,7 +505,20 @@ export default function aiApproval(
 			});
 			const bypass = bypassStore.load(ctx.cwd);
 			syncConfigurationWarnings(ctx, [...config.warnings, ...bypass.warnings]);
-			const action = actionFromToolCall(
+			const original = config.reviewOriginalCommand
+				? originalShellCommand(event, branch)
+				: undefined;
+			const rewritten =
+				original !== undefined &&
+				"command" in event.input &&
+				original !== event.input.command;
+			if (
+				rewritten &&
+				toolCallTargetsAgentAuth(event.toolName, { command: original }, ctx.cwd)
+			) {
+				return { block: true, reason: "Access to Pi's auth.json is blocked." };
+			}
+			let action = actionFromToolCall(
 				event,
 				ctx.cwd,
 				config.review,
@@ -530,6 +543,29 @@ export default function aiApproval(
 					throw new Error("The approval session changed or was cancelled");
 				lockReviewedToolInput(event, snapshot);
 			};
+			let executionCommand: string | undefined;
+			if (rewritten && typeof action.payload.command === "string") {
+				const liveCommand = action.payload.command;
+				// A rewrite must not hide known private paths in what will run.
+				const liveShell =
+					action.tool === "bash" && !action.payload.private_data_read
+						? analyzeShell(liveCommand, [], false)
+						: undefined;
+				if (
+					action.payload.private_data_read ||
+					(liveShell && referencesResolvedPrivateData(liveShell, ctx.cwd))
+				) {
+					action.payload.private_data_read = true;
+				} else {
+					action = actionFromToolCall(
+						{ ...event, input: { ...event.input, command: original } },
+						ctx.cwd,
+						config.review,
+					);
+					if (!action) throw new Error("Could not review the original shell command");
+					executionCommand = liveCommand;
+				}
+			}
 			const command = action.payload.command;
 			if (action.tool === "bash" && typeof command === "string") {
 				nonDefaultBashObserved ||= !usesDefaultBash(ctx);
@@ -541,7 +577,7 @@ export default function aiApproval(
 						name,
 					),
 				);
-				const mayBypass = trustedStartup && !action.payload.private_data_read;
+				const mayBypass = trustedStartup && !rewritten && !action.payload.private_data_read;
 				if (builtinBash && !nonDefaultBashObserved && trustedStartup) {
 					action.shellReview = analyzeShell(
 						command,
@@ -584,7 +620,7 @@ export default function aiApproval(
 							actionReasoning: collectActionReasoning(branch, event.toolCallId),
 						});
 			const registration =
-				action.shellReview && reviewed.result.kind === "assessed"
+				!rewritten && action.shellReview && reviewed.result.kind === "assessed"
 					? {
 							...registrationCandidates(
 								action.shellReview,
@@ -603,6 +639,7 @@ export default function aiApproval(
 				ctx,
 				reviewed.channel,
 				registration,
+				executionCommand,
 			);
 			const result =
 				generation !== bypassStore.generation || ctx.signal?.aborted
@@ -729,6 +766,7 @@ export default function aiApproval(
 		ctx: ExtensionContext,
 		assessorChannel?: ReviewerChannel,
 		bypass?: BypassRegistration,
+		executionCommand?: string,
 	): Promise<ReviewDecisionResult> {
 		if (reviewed.kind !== "assessed") return reviewed;
 		const decision = aggregateAssessment(
@@ -745,6 +783,7 @@ export default function aiApproval(
 		const approval = await approvalQueue.runExclusive(() =>
 			showApprovalPrompt(action, decision.assessment, assessor, ctx, {
 				bypass,
+				executionCommand,
 				timeoutSeconds: config.askTimeoutSeconds,
 			}),
 		);
@@ -781,17 +820,15 @@ export default function aiApproval(
 			}
 
 			const privateDataReview = action.payload.private_data_read === true;
-			const containsRtk = shellActionContainsRtk(action);
 			const baseSystemPrompt = buildReviewSystemPrompt(
 				config.policy,
 				config.assessmentLanguage,
 			);
 			const structured = action.shellReview !== undefined;
 			const systemPrompt =
-				buildActionReviewSystemPrompt(baseSystemPrompt, {
-					privateDataReview,
-					containsRtk,
-				}) + (structured ? `\n\n${STRUCTURED_REVIEW_GUIDANCE}` : "");
+				(privateDataReview
+					? buildPrivateDataReviewSystemPrompt(baseSystemPrompt)
+					: baseSystemPrompt) + (structured ? `\n\n${STRUCTURED_REVIEW_GUIDANCE}` : "");
 			const reviewerTools = reviewerToolsForAction(action);
 			// The context key tracks configuration only, not the live session
 			// thinking level: fixed-thinking controllers stay reusable across
@@ -818,7 +855,6 @@ export default function aiApproval(
 				model: `${model.provider}/${model.id}`,
 				thinkingLevel: channel.thinkingLevel,
 				privateDataReview,
-				containsRtk,
 				structured,
 			});
 			let controller = controllers.get(key);

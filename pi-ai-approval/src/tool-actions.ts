@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 // pi-lens-ignore: find-import-file-without-extension
 import {
 	isToolCallEventType,
+	type SessionEntry,
 	type ToolCallEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { ReviewLevel } from "./config.ts";
@@ -95,6 +96,46 @@ export function toolCallBatchInfo(
 		};
 	}
 	return { id: `tool-call:${toolCallId}`, isLast: true };
+}
+
+/**
+ * Pi validates a clone of transcript arguments before running tool_call hooks.
+ * Use only the current assistant message, never a matching ID in older turns.
+ */
+export function originalShellCommand(
+	event: ToolCallEvent,
+	branch: readonly SessionEntry[],
+): string | undefined {
+	if (
+		("parentToolCallId" in event && event.parentToolCallId !== undefined) ||
+		(event.toolName !== "bash" && event.toolName !== "powershell") ||
+		typeof event.input.command !== "string"
+	) {
+		return undefined;
+	}
+
+	for (let index = branch.length - 1; index >= 0; index--) {
+		const entry = branch[index];
+		if (entry?.type !== "message") continue;
+		const message = entry.message;
+		if (message.role === "user") return undefined;
+		if (message.role !== "assistant") continue;
+
+		const matches = message.content.filter(
+			(block) => block.type === "toolCall" && block.id === event.toolCallId,
+		);
+		const match = matches[0];
+		if (
+			matches.length !== 1 ||
+			match?.type !== "toolCall" ||
+			match.name !== event.toolName
+		) {
+			return undefined;
+		}
+		const command = match.arguments?.command;
+		return typeof command === "string" ? command : undefined;
+	}
+	return undefined;
 }
 
 export function reviewerToolsForAction(

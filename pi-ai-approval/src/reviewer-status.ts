@@ -272,6 +272,7 @@ export async function showApprovalConfiguration(
 			`Current-model fallback: ${currentChannel?.modelSpec ?? "unavailable"} · thinking ${currentChannel ? thinkingSettingDisplay(CURRENT_MODEL_SETTING, currentChannel, ctx.thinkingLevel) : "unavailable"} · ${currentFallbackStatus}`,
 			`${formatDuration(config.timeoutMs)} deadline (${config.timeoutSource}) · up to 3 attempts per distinct reviewer channel`,
 			`Ask timeout: ${config.askTimeoutSeconds === null ? "none" : `${config.askTimeoutSeconds}s`} (${config.askTimeoutSource})`,
+			`Review original shell commands: ${config.reviewOriginalCommand ? "on" : "off"}`,
 			`Assessment language: ${config.assessmentLanguage} (${config.assessmentLanguageSource})`,
 			`Policy: ${config.policy ? `customized (${config.policySources.join(" + ")})` : "default"}`,
 			`Global config: ${config.globalConfigPresent ? "present" : "absent"} · ${config.globalConfigPath}`,

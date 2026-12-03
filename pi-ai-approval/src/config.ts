@@ -110,6 +110,7 @@ export function buildDefaultConfigFile(): Record<string, unknown> {
 		secondaryThinkingLevel: DEFAULT_REVIEWER_THINKING_LEVEL,
 		timeoutMs: REVIEW_TIMEOUT_MS,
 		askTimeoutSeconds: null,
+		reviewOriginalCommand: false,
 		assessmentLanguage: "auto",
 		riskActions: { ...DEFAULT_RISK_ACTIONS },
 		review: { ...DEFAULT_REVIEW_RULES },
@@ -124,6 +125,7 @@ interface ApprovalConfigFile {
 	timeoutMs?: unknown;
 	/** Ask-prompt limit in seconds. Null, or a number <= 0, waits with no limit. */
 	askTimeoutSeconds?: unknown;
+	reviewOriginalCommand?: unknown;
 	policy?: unknown;
 	review?: unknown;
 	riskActions?: unknown;
@@ -147,6 +149,8 @@ export interface ApprovalConfig {
 	 * answers. A configured 0 or negative number is stored as null too.
 	 */
 	askTimeoutSeconds: number | null;
+	/** Use the model's original shell command for review, not for execution. */
+	reviewOriginalCommand: boolean;
 	policy?: string;
 	review: Record<string, ReviewLevel>;
 	/** Standard destination for /pi-ai-approval init. */
@@ -246,6 +250,10 @@ export function loadApprovalConfig(
 		? readConfigFile(projectPath, warnings)
 		: {};
 
+	if (projectConfig.reviewOriginalCommand !== undefined) {
+		warnings.push(`Ignoring reviewOriginalCommand in ${projectPath}: set it in the global configuration.`);
+	}
+
 	const primaryModelValue = firstModelSettingWithSource(
 		["environment", env[PRIMARY_MODEL_ENV]],
 		["project", projectConfig.primaryModel],
@@ -321,6 +329,7 @@ export function loadApprovalConfig(
 			secondaryThinkingValue?.value ?? DEFAULT_REVIEWER_THINKING_LEVEL,
 		timeoutMs: timeoutValue?.value ?? REVIEW_TIMEOUT_MS,
 		askTimeoutSeconds: askTimeoutValue?.seconds ?? null,
+		reviewOriginalCommand: globalConfig.reviewOriginalCommand === true,
 		policy:
 			policySources.length > 0
 				? policies
@@ -375,6 +384,7 @@ const CONFIG_FILE_KEYS = new Set([
 	"secondaryThinkingLevel",
 	"timeoutMs",
 	"askTimeoutSeconds",
+	"reviewOriginalCommand",
 	"policy",
 	"review",
 	"riskActions",
@@ -517,6 +527,12 @@ function validateConfigFile(
 		warnings.push(
 			`Invalid askTimeoutSeconds in ${path}: expected null or a number. 0 or less disables the timeout.`,
 		);
+	}
+	if (
+		config.reviewOriginalCommand !== undefined &&
+		typeof config.reviewOriginalCommand !== "boolean"
+	) {
+		warnings.push(`Invalid reviewOriginalCommand in ${path}: expected a boolean.`);
 	}
 	if (config.policy !== undefined && typeof config.policy !== "string") {
 		warnings.push(`Invalid policy in ${path}: expected a string.`);

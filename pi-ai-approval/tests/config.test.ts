@@ -14,6 +14,7 @@ test("builds the default configuration file contents", () => {
 		secondaryThinkingLevel: "low",
 		timeoutMs: 90000,
 		askTimeoutSeconds: null,
+		reviewOriginalCommand: false,
 		assessmentLanguage: "auto",
 		riskActions: {
 			very_low: "allow",
@@ -34,6 +35,29 @@ test("builds the default configuration file contents", () => {
 			"edit.path": "outside-or-private",
 		},
 	});
+});
+
+test("enables original-command review only with a global boolean", (t) => {
+	const agentDir = mkdtempSync(join(tmpdir(), "ai-approval-original-"));
+	t.after(() => rmSync(agentDir, { recursive: true, force: true }));
+	const globalPath = join(agentDir, "pi-ai-approval.json");
+	const projectDir = join(agentDir, ".pi");
+	mkdirSync(projectDir);
+	const projectPath = join(projectDir, "ai-approval.json");
+	const load = () => loadApprovalConfig({
+		cwd: agentDir, agentDir, projectTrusted: true, env: {},
+	});
+
+	assert.equal(load().reviewOriginalCommand, false);
+	writeFileSync(projectPath, '{"reviewOriginalCommand": true}');
+	assert.equal(load().reviewOriginalCommand, false);
+	assert.match(load().warnings.join("\n"), /Ignoring reviewOriginalCommand.*global configuration/);
+	writeFileSync(projectPath, '{"reviewOriginalCommand": false}');
+	writeFileSync(globalPath, '{"reviewOriginalCommand": true}');
+	assert.equal(load().reviewOriginalCommand, true);
+	writeFileSync(globalPath, '{"reviewOriginalCommand": "true"}');
+	assert.equal(load().reviewOriginalCommand, false);
+	assert.match(load().warnings.join("\n"), /Invalid reviewOriginalCommand.*expected a boolean/);
 });
 
 test("prefers the standard global config and falls back only when it is absent", (t) => {

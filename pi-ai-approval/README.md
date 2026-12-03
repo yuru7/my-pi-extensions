@@ -99,6 +99,7 @@ For trusted projects, the project configuration is still `.pi/ai-approval.json`.
   "secondaryThinkingLevel": "low",
   "timeoutMs": 90000,
   "askTimeoutSeconds": null,
+  "reviewOriginalCommand": false,
   "riskActions": {
     "very_low": "allow",
     "low": "allow",
@@ -109,6 +110,14 @@ For trusted projects, the project configuration is still `.pi/ai-approval.json`.
   }
 }
 ```
+
+### Review before command-rewriting hooks
+
+Set `"reviewOriginalCommand": true` in the global configuration to review the assistant's original Bash or PowerShell command instead of the input rewritten by an earlier `tool_call` hook. The default is `false`, which reviews the command received by AI Approval. Project configuration cannot change this setting.
+
+Load rewriting extensions (such as pi-rtk-optimizer) **before** AI Approval. This option does not change hook order or undo rewrites. It trusts earlier hooks to preserve the command's intent; enable it only with rewriters you trust. The actual execution input is locked after approval, so later hooks cannot rewrite it. Commands typed directly by the user are not affected.
+
+Without a unique matching call in the current assistant message, AI Approval reviews the received input. If the rewritten command contains a detectable private-data reference, AI Approval reviews the execution command with private-data restrictions instead. Access to Pi's `auth.json` remains blocked. When the reviewed command differs from the execution command, confirmation shows both; rewrites detected in this mode cannot match or register Command Bypass rules.
 
 ### riskActions
 

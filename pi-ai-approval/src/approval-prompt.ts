@@ -92,6 +92,8 @@ export interface ApprovalPromptOptions {
 	 * nothing there.
 	 */
 	expandable?: boolean;
+	/** The actual command, when different from the command reviewed by AI. */
+	executionCommand?: string;
 }
 
 /** Minimal writable used for the terminal bell (defaults to `process.stdout`). */
@@ -175,38 +177,59 @@ export function buildApprovalPrompt(
 		`- Instruction Alignment: ${sanitizePromptField(assessment.instruction_alignment)}`,
 	];
 	const language = SHELL_LANGUAGES[action.tool];
-	const document = (operation: string) =>
+	const shell = shellCommandPreview(action);
+	const execution =
+		options.executionCommand === undefined
+			? undefined
+			: shellCommandPreview({
+					...action,
+					payload: { command: options.executionCommand },
+				});
+	const expandable =
+		options.expandable === true && (shell?.truncated || execution?.truncated);
+	const commandText = (preview: NonNullable<typeof shell>, expand: boolean) =>
+		expand || !preview.truncated
+			? sanitizeExpandedCommand(preview.expanded)
+			: sanitizePromptField(
+					expandable
+						? `${preview.collapsed} ... ${EXPANSION_HINT}`
+						: `${preview.collapsed}… [truncated]`,
+				);
+	const document = (expand: boolean) =>
 		[
 			`**${riskText}**`,
 			[
-				`Operation (tool: ${sanitizePromptField(action.tool)}):`,
-				fencedCode(operation, language),
+				execution
+					? `Reviewed command before hooks (tool: ${sanitizePromptField(action.tool)}):`
+					: `Operation (tool: ${sanitizePromptField(action.tool)}):`,
+				fencedCode(
+					shell
+						? commandText(shell, expand)
+						: sanitizePromptField(formatActionPreview(action)),
+					language,
+				),
+				...(execution
+					? [
+							"Command that will execute after hooks:",
+							fencedCode(commandText(execution, expand), language),
+						]
+					: []),
 			].join("\n\n"),
 			`Operation Summary:\n${sanitizePromptField(assessment.action_summary)}`,
 			`Reason:\n${sanitizePromptField(assessment.rationale)}`,
 			["Review Information:", ...bullets].join("\n"),
 		].join("\n\n");
-	const shell = shellCommandPreview(action);
-	const expandable = options.expandable === true && shell?.truncated === true;
 	const color = RISK_EMPHASIS[assessment.risk_level];
 	const prompt: ApprovalPrompt = {
 		title: APPROVAL_PROMPT_TITLE,
-		markdown: document(
-			shell && !shell.truncated
-				? sanitizeExpandedCommand(shell.expanded)
-				: sanitizePromptField(
-						shell && expandable
-							? `${shell.collapsed} ... ${EXPANSION_HINT}`
-							: formatActionPreview(action),
-					),
-		),
+		markdown: document(false),
 		...(color === undefined ? {} : { emphasis: { text: riskText, color } }),
 	};
-	if (!(shell && expandable)) return prompt;
+	if (!expandable) return prompt;
 	return {
 		...prompt,
 		expansion: {
-			markdown: document(sanitizeExpandedCommand(shell.expanded)),
+			markdown: document(true),
 			marker: EXPANSION_HINT,
 		},
 	};
@@ -214,6 +237,7 @@ export function buildApprovalPrompt(
 
 export interface ApprovalPromptRequest {
 	bypass?: BypassRegistration;
+	executionCommand?: string;
 	/**
 	 * How long this ask waits, in seconds. Null, omitted, or a number <= 0
 	 * waits until the user answers. A positive number counts down on the prompt
@@ -248,6 +272,7 @@ export async function showApprovalPrompt(
 		// told about it; a selector would show a hint it cannot honour.
 		const prompt = buildApprovalPrompt(action, assessment, assessor, {
 			expandable: ctx.mode === "tui",
+			executionCommand: request.executionCommand,
 		});
 		const choices = request.bypass?.patterns.length
 			? APPROVAL_CHOICES
