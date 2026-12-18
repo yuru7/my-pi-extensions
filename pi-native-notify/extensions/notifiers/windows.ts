@@ -101,6 +101,7 @@ export function encodeNotificationPayload(notification: Notification): string {
     JSON.stringify({
       title: notification.title,
       message: notification.message,
+      launch: notification.launch ?? null,
     }),
     "utf8",
   ).toString("base64");
@@ -116,6 +117,8 @@ export function buildWindowsToastScript(payloadB64: string): string {
     "$iconSrc = $null",
     `try { $iconFile = Join-Path $env:TEMP 'pi-native-notify.png'; if (-not (Test-Path -LiteralPath $iconFile) -or ((Get-Item -LiteralPath $iconFile).LastWriteTime -lt (Get-Date).AddDays(-1))) { [IO.File]::WriteAllBytes($iconFile, [Convert]::FromBase64String('${WINDOWS_TOAST_ICON_PNG_B64}')) }; $regPath = 'HKCU:\\Software\\Classes\\AppUserModelId\\${WINDOWS_TOAST_APP_ID}'; New-Item -Path $regPath -Force | Out-Null; New-ItemProperty -Path $regPath -Name DisplayName -Value '${WINDOWS_TOAST_APP_NAME}' -PropertyType String -Force | Out-Null; New-ItemProperty -Path $regPath -Name IconUri -Value $iconFile -PropertyType ExpandString -Force | Out-Null; $settingsPath = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\${WINDOWS_TOAST_APP_ID}'; New-Item -Path $settingsPath -Force | Out-Null; New-ItemProperty -Path $settingsPath -Name Enabled -Value 1 -PropertyType DWord -Force | Out-Null; $iconSrc = ([Uri]$iconFile).AbsoluteUri; $appId = '${WINDOWS_TOAST_APP_ID}' } catch { }`,
     "$template = '<toast><visual><binding template=\"ToastGeneric\"><text id=\"1\"></text><text id=\"2\"></text></binding></visual><audio src=\"ms-winsoundevent:Notification.Default\"/></toast>'",
+    "$launchXml = [System.Security.SecurityElement]::Escape([string]$payload.launch)",
+    "if ($payload.launch) { $template = $template.Replace('<toast>', ('<toast activationType=\"protocol\" launch=\"' + $launchXml + '\">')) }",
     "if ($iconSrc) { $template = $template.Replace('</binding>', ('<image placement=\"appLogoOverride\" src=\"' + $iconSrc + '\"/></binding>')) }",
     "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument",
     "$xml.LoadXml($template)",

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import type { NotificationMode } from "./config.ts";
+import { basename } from "node:path";
+import type { LabelsConfig, NotificationMode } from "./config.ts";
 import {
   detectEnvironment,
   selectBackend,
@@ -10,10 +11,20 @@ import {
 import { buildLinuxNotifyInvocation } from "./notifiers/linux.ts";
 import { buildMacOSNotifyInvocation } from "./notifiers/macos.ts";
 import { buildWindowsNotifyInvocation } from "./notifiers/windows.ts";
+import {
+  currentTmuxTarget,
+  tmuxSelectUri,
+  type TmuxTarget,
+} from "./tmux.ts";
 
 export interface Notification {
   title: string;
   message: string;
+  launch?: string;
+  event?: "done" | "waiting";
+  prompt?: string;
+  promptTitle?: string;
+  cwd?: string;
 }
 
 export interface CommandInvocation {
@@ -32,6 +43,8 @@ export interface NotifyOptions {
   powershellPath?: string;
   probe?: EnvironmentProbe;
   spawn?: (invocation: CommandInvocation) => void;
+  tmux?: boolean;
+  labels?: LabelsConfig;
 }
 
 const warned = new Set<string>();
@@ -123,6 +136,83 @@ export function spawnDetached(invocation: CommandInvocation): void {
   child.unref();
 }
 
+function finalizeBody(text: string, fallback: string): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  return normalized === "" ? fallback : truncateMessage(normalized);
+}
+
+function matchLabelsEntry(
+  cwd: string | undefined,
+  labels: LabelsConfig | undefined,
+): { key: string; entry: LabelsConfig[string] } | null {
+  if (!cwd || !labels) {
+    return null;
+  }
+  let best: { key: string; entry: LabelsConfig[string] } | null = null;
+  for (const [rawKey, entry] of Object.entries(labels)) {
+    const key = rawKey.length > 1 ? rawKey.replace(/\/+$/, "") : rawKey;
+    const matches = key === "/" ? cwd.startsWith("/") : cwd === key || cwd.startsWith(`${key}/`);
+    if (matches && (best === null || key.length > best.key.length)) {
+      best = { key, entry };
+    }
+  }
+  return best;
+}
+
+export function renderTemplate(
+  template: string,
+  tokens: Record<string, string | undefined>,
+): string {
+  return template.replace(/\{([a-zA-Z]+)\}/g, (_all, name: string) => tokens[name] ?? "");
+}
+
+export function resolveWindowsNotification(
+  notification: Notification,
+  target: TmuxTarget | null,
+  labels: LabelsConfig | undefined,
+): Notification {
+  const matched = matchLabelsEntry(notification.cwd, labels);
+  const entry = matched?.entry;
+  const label = entry?.label?.trim() || target?.windowName;
+
+  let title = notification.title;
+  let launch = notification.launch;
+  if (target) {
+    const base = notification.title.replace(/ - Pi$/, "");
+    title = `${base} - ${target.windowIndex}:${label ?? target.windowName}`;
+    launch = launch ?? tmuxSelectUri(target);
+  }
+
+  let message = notification.message;
+  const template =
+    notification.event === "done"
+      ? entry?.doneBody
+      : notification.event === "waiting"
+        ? entry?.waitingBody
+        : undefined;
+  if (template !== undefined && notification.event !== undefined) {
+    const project = matched ? basename(matched.key) : notification.cwd ? basename(notification.cwd) : "";
+    const rendered = renderTemplate(template, {
+      prompt: notification.prompt,
+      title: (notification.promptTitle ?? "")
+        .split("\n")
+        .map((line) => line.trim())
+        .find((line) => line !== ""),
+      label,
+      window: target?.windowName,
+      session: target?.session,
+      project,
+      event: notification.event,
+    });
+    message = finalizeBody(
+      rendered,
+      notification.event === "done" ? FALLBACK_MESSAGE : PROMPT_FALLBACK_MESSAGE,
+    );
+  }
+
+  return { ...notification, title, message, launch };
+}
+
 export interface NotifyPlan {
   environment: NotifyEnvironment;
   backend: NotifyBackend | null;
@@ -163,10 +253,19 @@ export function planNotify(
     return { environment, backend: null, invocation: null };
   }
 
+  let payload = notification;
+  if (backend === "windows") {
+    payload = resolveWindowsNotification(
+      notification,
+      options.tmux ? currentTmuxTarget() : null,
+      options.labels,
+    );
+  }
+
   return {
     environment,
     backend,
-    invocation: buildBackendInvocation(backend, notification, options),
+    invocation: buildBackendInvocation(backend, payload, options),
   };
 }
 

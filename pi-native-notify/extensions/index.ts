@@ -3,7 +3,8 @@ import { Box, Text } from "@earendil-works/pi-tui";
 import {
   loadConfig,
   parseThresholdInput,
-  saveConfig,
+  updateConfig,
+  type ConfigPatch,
   type NotifyConfig,
 } from "./config.ts";
 import { createFocusTracker, type FocusTracker } from "./focus.ts";
@@ -33,10 +34,23 @@ export interface NotifyRuntime {
   onPromptStart: (title?: string) => Promise<boolean>;
 }
 
+export interface NotifyContext {
+  event: "done" | "waiting";
+  prompt?: string;
+  promptTitle?: string;
+  cwd?: string;
+}
+
 export interface NotifyRuntimeDeps {
   now?: () => number;
   getConfig: () => NotifyConfig;
-  notify?: (title: string, message: string, config: NotifyConfig) => Promise<void>;
+  notify?: (
+    title: string,
+    message: string,
+    config: NotifyConfig,
+    context?: NotifyContext,
+  ) => Promise<void>;
+  getCwd?: () => string;
   isUnfocused?: () => boolean;
 }
 
@@ -73,8 +87,18 @@ export function createNotifyRuntime(deps: NotifyRuntimeDeps): NotifyRuntime {
   const isUnfocused = deps.isUnfocused ?? (() => false);
   const send =
     deps.notify ??
-    (async (title, message, config) => {
-      await notify({ title, message }, config);
+    (async (title, message, config, context) => {
+      await notify(
+        {
+          title,
+          message,
+          event: context?.event,
+          prompt: context?.prompt,
+          promptTitle: context?.promptTitle,
+          cwd: context?.cwd,
+        },
+        config,
+      );
     });
 
   return {
@@ -115,6 +139,11 @@ export function createNotifyRuntime(deps: NotifyRuntimeDeps): NotifyRuntime {
           NOTIFICATION_TITLE,
           formatNotificationMessage(capturedPrompt ?? ""),
           config,
+          {
+            event: "done",
+            prompt: capturedPrompt ?? "",
+            cwd: deps.getCwd?.(),
+          },
         );
       } catch {
         // 通知失敗で Agent 処理を失敗させない
@@ -131,6 +160,11 @@ export function createNotifyRuntime(deps: NotifyRuntimeDeps): NotifyRuntime {
           PROMPT_NOTIFICATION_TITLE,
           formatPromptNotificationMessage(title),
           deps.getConfig(),
+          {
+            event: "waiting",
+            promptTitle: title ?? "",
+            cwd: deps.getCwd?.(),
+          },
         );
       } catch {
         // 通知失敗で Agent 処理を失敗させない
@@ -142,16 +176,20 @@ export function createNotifyRuntime(deps: NotifyRuntimeDeps): NotifyRuntime {
 
 export default function (pi: ExtensionAPI, deps: NotifyExtensionDeps = {}) {
   const state = {
-    config: loadConfig(deps.configPath),
+    cwd: process.cwd(),
   };
   const focus = deps.focusTracker ?? createFocusTracker();
 
   const runtime = createNotifyRuntime({
-    getConfig: () => state.config,
+    getConfig: () => loadConfig(deps.configPath),
+    getCwd: () => state.cwd,
     isUnfocused: () => focus.isUnfocused(),
   });
 
   pi.on("session_start", async (_event, ctx) => {
+    if (ctx.cwd) {
+      state.cwd = ctx.cwd;
+    }
     if (ctx.hasUI) {
       focus.attach();
     }
@@ -197,7 +235,7 @@ export default function (pi: ExtensionAPI, deps: NotifyExtensionDeps = {}) {
       }
 
       try {
-        const result = await runTest(state.config);
+        const result = await runTest(loadConfig(deps.configPath));
         pi.appendEntry(NOTIFY_TEST_ENTRY_TYPE, {
           lines: formatNotifyTestReport(result),
         } satisfies NotifyTestEntryData);
@@ -233,7 +271,8 @@ export default function (pi: ExtensionAPI, deps: NotifyExtensionDeps = {}) {
         return;
       }
 
-      const { thresholdSeconds, notificationMode = "native" } = state.config;
+      const currentConfig = loadConfig(deps.configPath);
+      const { thresholdSeconds, notificationMode = "native" } = currentConfig;
       const native = "OS notification";
       const bell = "Terminal bell (BEL)";
       const currentMode = notificationMode === "bell" ? bell : native;
@@ -244,7 +283,7 @@ export default function (pi: ExtensionAPI, deps: NotifyExtensionDeps = {}) {
         thresholdOption,
       ]);
 
-      const next = { ...state.config };
+      let patch: ConfigPatch = {};
       let confirmation: string;
       if (setting === methodOption) {
         const method = await ctx.ui.select(
@@ -254,7 +293,7 @@ export default function (pi: ExtensionAPI, deps: NotifyExtensionDeps = {}) {
         if (method !== native && method !== bell) {
           return;
         }
-        next.notificationMode = method === bell ? "bell" : "native";
+        patch = { notificationMode: method === bell ? "bell" : "native" };
         confirmation = `Notification method set to ${method}.`;
       } else if (setting === thresholdOption) {
         const input = await ctx.ui.input(
@@ -272,19 +311,18 @@ export default function (pi: ExtensionAPI, deps: NotifyExtensionDeps = {}) {
           );
           return;
         }
-        next.thresholdSeconds = parsed;
+        patch = { thresholdSeconds: parsed };
         confirmation = `Notification threshold set to ${parsed} seconds.`;
       } else {
         return;
       }
 
       try {
-        saveConfig(next, deps.configPath);
+        updateConfig(patch, deps.configPath);
       } catch {
         ctx.ui.notify("Could not save the config file.", "error");
         return;
       }
-      state.config = next;
       ctx.ui.notify(confirmation, "info");
     },
   });

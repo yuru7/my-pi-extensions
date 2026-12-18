@@ -11,10 +11,20 @@ import { dirname, join } from "node:path";
 
 export type NotificationMode = "native" | "bell";
 
+export interface LabelEntry {
+  label?: string;
+  doneBody?: string;
+  waitingBody?: string;
+}
+
+export type LabelsConfig = Record<string, LabelEntry>;
+
 export interface NotifyConfig {
   thresholdSeconds: number;
   notificationMode?: NotificationMode;
   powershellPath?: string;
+  tmux?: boolean;
+  labels?: LabelsConfig;
 }
 
 export const DEFAULT_CONFIG: NotifyConfig = {
@@ -66,6 +76,33 @@ export function parseConfig(raw: unknown): NotifyConfig {
     }
   }
 
+  if (typeof record.tmux === "boolean") {
+    config.tmux = record.tmux;
+  }
+
+  if (record.labels !== null && typeof record.labels === "object" && !Array.isArray(record.labels)) {
+    const labels: LabelsConfig = {};
+    for (const [key, raw] of Object.entries(record.labels as Record<string, unknown>)) {
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        continue;
+      }
+      const entry: LabelEntry = {};
+      const recordEntry = raw as Record<string, unknown>;
+      for (const field of ["label", "doneBody", "waitingBody"] as const) {
+        const value = recordEntry[field];
+        if (typeof value === "string" && value.trim() !== "") {
+          entry[field] = value;
+        }
+      }
+      if (Object.keys(entry).length > 0) {
+        labels[key] = entry;
+      }
+    }
+    if (Object.keys(labels).length > 0) {
+      config.labels = labels;
+    }
+  }
+
   return config;
 }
 
@@ -94,4 +131,39 @@ export function saveConfig(
     copyFileSync(tmpPath, configPath);
     unlinkSync(tmpPath);
   }
+}
+
+export type ConfigPatch = Partial<
+  Pick<NotifyConfig, "thresholdSeconds" | "notificationMode" | "powershellPath">
+>;
+
+/**
+ * Merge a scalar change into the on-disk config so hand-edited keys such as
+ * `labels` survive. Refuses to write when the file cannot be read, because a
+ * default object would drop those keys.
+ */
+export function updateConfig(
+  patch: ConfigPatch,
+  configPath = getConfigPath(),
+): NotifyConfig {
+  const raw = readFileSync(configPath, "utf8");
+  const current = JSON.parse(raw) as Record<string, unknown>;
+  if (current === null || typeof current !== "object" || Array.isArray(current)) {
+    throw new Error("config file is not a JSON object");
+  }
+  const merged = { ...current, ...patch };
+
+  mkdirSync(dirname(configPath), { recursive: true });
+  const serialized = `${JSON.stringify(merged, null, 2)}\n`;
+  const tmpPath = `${configPath}.tmp`;
+  writeFileSync(tmpPath, serialized, "utf8");
+
+  try {
+    renameSync(tmpPath, configPath);
+  } catch {
+    copyFileSync(tmpPath, configPath);
+    unlinkSync(tmpPath);
+  }
+
+  return parseConfig(merged);
 }
