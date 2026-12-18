@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 
 export interface TmuxTarget {
   session: string;
@@ -8,8 +9,19 @@ export interface TmuxTarget {
   paneId: string;
 }
 
+// A tmux client must match the server version; a different tmux earlier on
+// PATH fails with "server exited unexpectedly".
+function tmuxBinary(): string {
+  for (const candidate of ["/home/linuxbrew/.linuxbrew/bin/tmux", "/usr/bin/tmux"]) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return "tmux";
+}
+
 function runTmux(args: string[]): string {
-  return execFileSync("tmux", args, {
+  return execFileSync(tmuxBinary(), args, {
     encoding: "utf8",
     timeout: 1500,
     stdio: ["ignore", "pipe", "ignore"],
