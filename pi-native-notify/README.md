@@ -107,7 +107,29 @@ To set the `powershell.exe` path explicitly on WSL:
 }
 ```
 
-Changes made via `/notify-settings` take effect immediately and persist across Pi restarts. If you edit the file directly, run `/reload` or restart Pi.
+Changes made via `/notify-settings` take effect immediately and persist across Pi restarts. The config is also re-read on every notification, so direct edits apply without `/reload`.
+
+### Per-session labels and bodies
+
+Add a `labels` map to set a label and body templates by path. The longest matching path prefix of the Pi session directory wins:
+
+```json
+{
+  "labels": {
+    "/home/me/projects/demo": {
+      "label": "demo",
+      "doneBody": "{label} - {event}",
+      "waitingBody": "{label}: {title}"
+    }
+  }
+}
+```
+
+Tokens: `{prompt}`, `{title}`, `{label}`, `{window}`, `{session}`, `{project}`, `{event}` (`done` or `waiting`). Bodies are whitespace-collapsed, truncated to 50 characters, and fall back to the default text when empty. Without a matching entry, the default title and body are unchanged.
+
+### tmux window in the title and click-to-select (Windows/WSL)
+
+Set `"tmux": true` to append the tmux window to the Windows toast title (`Done - 3:window-name`) and attach a `wslagent://select?window=@N&pane=%P` launch URI. Clicking the toast requires a protocol handler for `wslagent://` installed on Windows; without one, notifications still show normally.
 
 ## OS notification message
 
