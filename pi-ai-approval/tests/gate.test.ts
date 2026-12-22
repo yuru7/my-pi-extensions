@@ -1,4 +1,5 @@
 // pi-lens-ignore: find-import-file-without-extension
+import "./isolated-home.ts";
 import assert from "node:assert/strict";
 import {
 	mkdtempSync,

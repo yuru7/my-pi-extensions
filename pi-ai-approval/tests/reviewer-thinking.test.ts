@@ -1,3 +1,4 @@
+import "./isolated-home.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { loadApprovalConfig } from "../src/config.ts";
