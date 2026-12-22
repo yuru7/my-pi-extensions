@@ -228,6 +228,13 @@ export default function aiApproval(
 		if (adverse !== undefined && circuitBreaker.record(adverse)) ctx.abort();
 	};
 
+	// A batch can start under review and end while bypass is active.
+	const finishPendingBatch = (toolCallId: string, ctx: ExtensionContext) => {
+		if (!reviewBatches.hasPending()) return;
+		const batch = toolCallBatchInfo(toolCallId, ctx.sessionManager.getBranch());
+		if (batch.isLast) finishReviewBatch(batch.id, ctx);
+	};
+
 	const statusCallbacks = {
 		syncConfigurationWarnings: (ctx: ExtensionContext, warnings: string[]) =>
 			syncConfigurationWarnings(ctx, [
@@ -274,7 +281,6 @@ export default function aiApproval(
 				"Temporary AI Approval bypass requires interactive TUI mode so the persistent warning remains visible.",
 			);
 		}
-		await ctx.waitForIdle();
 		if (temporaryBypassActive === nextActive) {
 			if (nextActive) showBypassWarning(ctx);
 			else clearBypassWarning(ctx);
@@ -287,10 +293,9 @@ export default function aiApproval(
 			return;
 		}
 
-		disposeReviewerControllers();
+		// Switching modes must not interrupt an in-flight review.
+		if (ctx.isIdle()) disposeReviewerControllers();
 		reviewerSwitchNoticeKeys.clear();
-		circuitBreaker.reset();
-		reviewBatches.reset();
 		directoryScanCache.clear();
 		if (nextActive) {
 			temporaryBypassActive = true;
@@ -495,7 +500,7 @@ export default function aiApproval(
 		} catch (error) {
 			return { block: true, reason: `Tool path could not be verified: ${error instanceof Error ? error.message : String(error)}` };
 		}
-		if (temporaryBypassActive) return;
+		if (temporaryBypassActive) return finishPendingBatch(event.toolCallId, ctx);
 		const branch = ctx.sessionManager.getBranch();
 		const batch = toolCallBatchInfo(event.toolCallId, branch);
 		try {
@@ -685,15 +690,10 @@ export default function aiApproval(
 	});
 
 	pi.on("tool_execution_end", (event, ctx) => {
-		if (temporaryBypassActive) return;
-		if (shouldInvalidateDirectoryScanCache(event.toolName)) {
+		if (!temporaryBypassActive && shouldInvalidateDirectoryScanCache(event.toolName)) {
 			directoryScanCache.clear();
 		}
-		const batch = toolCallBatchInfo(
-			event.toolCallId,
-			ctx.sessionManager.getBranch(),
-		);
-		if (batch.isLast) finishReviewBatch(batch.id, ctx);
+		finishPendingBatch(event.toolCallId, ctx);
 	});
 
 	async function reviewAction(

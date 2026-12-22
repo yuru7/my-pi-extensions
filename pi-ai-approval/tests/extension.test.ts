@@ -1406,7 +1406,7 @@ test("blocks Pi auth.json even when review is off or temporarily bypassed", asyn
 	const ctx = {
 		cwd: root,
 		mode: "tui",
-		waitForIdle: async () => undefined,
+		isIdle: () => true,
 		isProjectTrusted: () => false,
 		sessionManager: { getBranch: () => [] },
 		ui: {
@@ -1557,7 +1557,7 @@ test("reports missing and duplicate configuration files on startup", async () =>
 			sessionManager: { getBranch: () => [] },
 			signal: undefined,
 			abort: () => undefined,
-			waitForIdle: async () => undefined,
+			isIdle: () => true,
 			ui: {
 				theme: { fg: (_color: string, text: string) => text },
 				setStatus: () => undefined,
@@ -1644,7 +1644,7 @@ test("reports missing and duplicate configuration files on startup", async () =>
 	}
 });
 
-test("temporarily bypasses reviews with only a persistent below-editor warning", async () => {
+test("temporarily bypasses reviews with only a persistent below-editor warning", async (t) => {
 	const handlers = new Map<string, (event: unknown, ctx: never) => unknown>();
 	const commands = new Map<
 		string,
@@ -1679,8 +1679,20 @@ test("temporarily bypasses reviews with only a persistent below-editor warning",
 	process.env.PI_AI_APPROVAL_PRIMARY_MODEL = "test/reviewer";
 	process.env.PI_AI_APPROVAL_SECONDARY_MODEL = "test/reviewer";
 	let reviewCalls = 0;
+	let duringReview: (() => Promise<"deny" | void>) | undefined;
 	ReviewerSessionController.prototype.review = async function () {
 		reviewCalls++;
+		if ((await duringReview?.()) === "deny") {
+			return {
+				kind: "assessed",
+				assessment: {
+					risk_level: "high",
+					instruction_alignment: "weak",
+					action_summary: "Overwrites an existing file.",
+					rationale: "The overwrite would destroy data.",
+				},
+			};
+		}
 		return {
 			kind: "assessed",
 			assessment: {
@@ -1724,6 +1736,7 @@ test("temporarily bypasses reviews with only a persistent below-editor warning",
 		},
 		signal: undefined,
 		abort: () => undefined,
+		isIdle: () => false,
 		waitForIdle: async () => {
 			waitForIdleCalls++;
 		},
@@ -1754,7 +1767,7 @@ test("temporarily bypasses reviews with only a persistent below-editor warning",
 
 		notices.length = 0;
 		await command.handler("bypass", ctx);
-		assert.equal(waitForIdleCalls, 1);
+		assert.equal(waitForIdleCalls, 0);
 		assert.equal(statuses.length, 0);
 		assert.equal(widgets.at(-1)?.[0], "ai-approval-bypass");
 		assert.match(widgets.at(-1)?.[1]?.join("\n") ?? "", /BYPASSED/);
@@ -1783,13 +1796,13 @@ test("temporarily bypasses reviews with only a persistent below-editor warning",
 
 		notices.length = 0;
 		await command.handler("bypass", ctx);
-		assert.equal(waitForIdleCalls, 2);
+		assert.equal(waitForIdleCalls, 0);
 		assert.match(notices.join("\n"), /already temporarily bypassed/);
 		assert.equal(statuses.length, 0);
 
 		notices.length = 0;
 		await command.handler("enable", ctx);
-		assert.equal(waitForIdleCalls, 3);
+		assert.equal(waitForIdleCalls, 0);
 		assert.equal(statuses.length, 0);
 		assert.deepEqual(widgets.at(-1), [
 			"ai-approval-bypass",
@@ -1800,7 +1813,7 @@ test("temporarily bypasses reviews with only a persistent below-editor warning",
 
 		notices.length = 0;
 		await command.handler("enable", ctx);
-		assert.equal(waitForIdleCalls, 4);
+		assert.equal(waitForIdleCalls, 0);
 		assert.match(notices.join("\n"), /already enabled/);
 		assert.equal(statuses.length, 0);
 
@@ -1814,6 +1827,17 @@ test("temporarily bypasses reviews with only a persistent below-editor warning",
 				},
 			},
 		];
+		const dispose = t.mock.method(ReviewerSessionController.prototype, "dispose");
+		duringReview = async () => {
+			duringReview = undefined;
+			await command.handler("bypass", ctx);
+			const next = event("bash", { command: "echo during review" });
+			assert.equal(await handlers.get("tool_call")?.(next, ctx), undefined);
+			assert.equal(Object.isFrozen(next.input), false);
+			await command.handler("enable", ctx);
+			assert.equal(dispose.mock.callCount(), 0);
+			assert.equal(waitForIdleCalls, 0);
+		};
 		const enabled = event("bash", { command: "echo reviewed" });
 		(enabled as { toolCallId: string }).toolCallId = "enabled-call";
 		assert.equal(await handlers.get("tool_call")?.(enabled, ctx), undefined);
@@ -1821,7 +1845,21 @@ test("temporarily bypasses reviews with only a persistent below-editor warning",
 		assert.equal(Object.isFrozen(enabled.input), true);
 		assert.equal(statuses.length, 0);
 
-		await command.handler("bypass", ctx);
+		// The original review must still be able to deny while bypass stays active.
+		duringReview = async () => {
+			duringReview = undefined;
+			await command.handler("bypass", ctx);
+			return "deny";
+		};
+		const pending = event("bash", { command: "echo replacement > existing.txt" });
+		const denied = (await handlers.get("tool_call")?.(pending, ctx)) as
+			| { block: boolean; reason: string }
+			| undefined;
+		assert.match(widgets.at(-1)?.[1]?.join("\n") ?? "", /BYPASSED/);
+		assert.equal(denied?.block, true);
+		assert.match(denied?.reason ?? "", /Reason: The overwrite would destroy data\./);
+		assert.equal(reviewCalls, 2);
+
 		await handlers.get("session_start")?.({}, ctx);
 		assert.equal(statuses.length, 0);
 		assert.deepEqual(widgets.at(-1), [
@@ -1842,7 +1880,7 @@ test("temporarily bypasses reviews with only a persistent below-editor warning",
 		const reset = event("bash", { command: "echo reviewed-after-reset" });
 		(reset as { toolCallId: string }).toolCallId = "reset-call";
 		assert.equal(await handlers.get("tool_call")?.(reset, ctx), undefined);
-		assert.equal(reviewCalls, 2);
+		assert.equal(reviewCalls, 3);
 		assert.equal(Object.isFrozen(reset.input), true);
 		assert.equal(statuses.length, 0);
 
@@ -2010,13 +2048,18 @@ function approvalHarness(options: {
 	input?: (title: string) => Promise<string | undefined>;
 	globalConfig?: Record<string, unknown>;
 	bashSource?: "builtin" | "local";
+	mode?: "tui";
 }) {
+	let command: (args: string, ctx: never) => Promise<void>;
+	let aborts = 0;
 	const handlers = new Map<string, (event: unknown, ctx: never) => unknown>();
 	aiApproval({
 		on: (name: string, handler: (event: unknown, ctx: never) => unknown) => {
 			handlers.set(name, handler);
 		},
-		registerCommand: () => undefined,
+		registerCommand: (name: string, spec: { handler: typeof command }) => {
+			if (name === "pi-ai-approval") command = spec.handler;
+		},
 		getAllTools: () => [
 			{ name: "bash", sourceInfo: { source: options.bashSource ?? "builtin" } },
 		],
@@ -2066,8 +2109,13 @@ function approvalHarness(options: {
 		},
 		sessionManager: { getBranch: () => branch },
 		signal: undefined,
-		abort: () => undefined,
+		mode: options.mode,
+		abort: () => {
+			aborts++;
+		},
+		isIdle: () => false,
 		ui: {
+			theme: { fg: (_color: string, text: string) => text },
 			select: async (
 				title: string,
 				choices: string[],
@@ -2127,6 +2175,10 @@ function approvalHarness(options: {
 			return reviewCalls;
 		},
 		queueToolCall,
+		toggle: (mode: "bypass" | "enable") => command(mode, ctx),
+		get aborts() {
+			return aborts;
+		},
 		restore: () => {
 			ReviewerSessionController.prototype.review = originalReview;
 			if (previousAgentDir === undefined)
@@ -2372,6 +2424,44 @@ test("asks for PowerShell commands and shows the PowerShell preview", async () =
 	} finally {
 		harness.restore();
 	}
+});
+
+test("temporary bypass preserves denials and closes a partially reviewed batch", async (t) => {
+	const harness = approvalHarness({
+		mode: "tui",
+		assessment: () => ({
+			risk_level: "high",
+			instruction_alignment: "weak",
+			action_summary: "Discards changes.",
+			rationale: "Unrequested data loss.",
+		}),
+		select: async () => assert.fail("High risk must not prompt"),
+	});
+	t.after(harness.restore);
+	await harness.handlers.get("session_start")?.({}, harness.ctx);
+	const call = (id: string, batch = id, ids = [id]) => {
+		const event = harness.queueToolCall(
+			id,
+			batch,
+			undefined,
+			ids.map((id) => ({ type: "toolCall", id })),
+		);
+		return handlersToolCall(harness)(event, harness.ctx) as Promise<
+			{ block: boolean; reason: string } | undefined
+		>;
+	};
+	const mixed = ["second", "skipped"];
+	assert.match((await call("first"))?.reason ?? "", /Unrequested data loss/);
+	const second = await call("second", "mixed", mixed);
+	assert.match(second?.reason ?? "", /Unrequested data loss/);
+	await harness.toggle("bypass");
+	assert.equal(await call("skipped", "mixed", mixed), undefined);
+	assert.equal(await call("also-skipped"), undefined);
+	assert.equal(harness.reviewCalls, 2);
+	await harness.toggle("enable");
+	assert.equal(harness.aborts, 0);
+	assert.match((await call("third"))?.reason ?? "", /Unrequested data loss/);
+	assert.equal(harness.aborts, 1);
 });
 
 test("denies high-risk PowerShell commands without any prompt", async () => {

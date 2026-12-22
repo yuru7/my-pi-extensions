@@ -116,6 +116,10 @@ export class ReviewBatchTracker {
 		this.batches.clear();
 	}
 
+	hasPending(): boolean {
+		return this.batches.size > 0;
+	}
+
 	record(batchId: string, adverse: boolean): void {
 		const state = this.batches.get(batchId) ?? {
 			reviewed: false,

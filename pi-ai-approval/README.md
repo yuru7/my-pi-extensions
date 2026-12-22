@@ -197,7 +197,7 @@ The following all block the tool call, without ever showing an approval prompt:
 
 Invalid structured results, including missing operation IDs, never trigger automatic approval. A failed Bypass save never approves the call.
 
-A denial circuit breaker stops runaway retry loops: repeated adverse outcomes (denials, declined approvals, review failures, timeouts) within one turn abort the agent turn.
+A denial circuit breaker stops runaway retry loops: repeated adverse outcomes (denials, declined approvals, review failures, timeouts) within one turn abort the agent turn. Toggling temporary bypass preserves this history. Reviews already in progress still count; bypassed calls do not.
 
 ## Review scope
 
@@ -243,7 +243,7 @@ Being reviewed does not mean being blocked: a reviewed call goes to the AI revie
 - `/pi-ai-approval init` — write the default configuration file (chooses global/project; asks before overwriting an existing file)
 - `/pi-ai-approval rules` — the review matrix and the effective risk actions
 - `/pi-ai-approval bypass-rules` — manage Command Bypass rules for all three scopes
-- `/pi-ai-approval bypass` / `/pi-ai-approval enable` — temporarily disable/restore review (interactive TUI only, with a persistent warning)
+- `/pi-ai-approval bypass` / `/pi-ai-approval enable` — disable/restore review starting with the next tool call, without waiting for the turn to finish or interrupting ongoing reviews (interactive TUI only, with a persistent warning)
 
 ## Install
 
