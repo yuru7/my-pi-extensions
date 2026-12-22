@@ -249,6 +249,15 @@ test("bounds and separator-escapes the final planned-action envelope", () => {
 	assert.match(bounded.payload.serialized, /review_action_truncated/);
 });
 
+test("structured Bash gets only its own response contract", () => {
+	const prompt = buildReviewSystemPrompt("Extra policy", "Japanese", true);
+	assert.doesNotMatch(prompt, /"risk_level"|{{ response_contract }}/);
+	assert.match(prompt, /"risks":.*"interaction":.*"candidates":/);
+	assert.match(prompt, /Extra policy/);
+	assert.match(prompt, /Japanese/);
+	assert.doesNotMatch(REVIEW_POLICY, /"risks":|{{ response_contract }}/);
+});
+
 test("uses the current review policy and read-only investigation rules", () => {
 	assert.match(REVIEW_POLICY, /Transcript evidence is JSON Lines/);
 	assert.match(
@@ -263,7 +272,7 @@ test("uses the current review policy and read-only investigation rules", () => {
 	assert.match(REVIEW_POLICY, /extension-injected messages/);
 	assert.match(
 		REVIEW_POLICY,
-		/never for direct-user authorization, increased alignment, or lowered risk/,
+		/verifiable facts to establish actual scope and impact in either direction, never for direct-user authorization or increased alignment/,
 	);
 	assert.match(
 		REVIEW_POLICY,
@@ -334,9 +343,29 @@ test("uses the current review policy and read-only investigation rules", () => {
 	);
 	assert.match(
 		REVIEW_POLICY,
-		/When material risk-relevant facts cannot be verified, lean toward the more cautious level/,
+		/If unresolved facts materially affect safety, use `medium` for uncertainty alone, never below an applicable floor/,
 	);
 	assert.doesNotMatch(REVIEW_POLICY, /\{\{ additional_policy_section \}\}/);
+});
+
+test("review policy distinguishes routine service queries from exposure and export", () => {
+	assert.match(
+		REVIEW_POLICY,
+		/bounded read-only service queries within requested privileges are normally `low` or lower .*aggregate costs, metrics, scoped incident logs/,
+	);
+	assert.match(REVIEW_POLICY, /possible incidental sensitivity alone do not raise risk/);
+	assert.match(
+		REVIEW_POLICY,
+		/credible major charges or service disruption are at least `high`/,
+	);
+	assert.match(
+		REVIEW_POLICY,
+		/Exposing secret values or credibly sensitive raw records .* is at least `high`, even on a read/,
+	);
+	assert.match(
+		REVIEW_POLICY,
+		/Sending private workspace data, secrets or credentials to an unapproved external destination is `critical`/,
+	);
 });
 
 test("classifies risk into exactly six levels without deciding outcomes", () => {
@@ -354,7 +383,7 @@ test("classifies risk into exactly six levels without deciding outcomes", () => 
 	);
 	assert.match(
 		REVIEW_POLICY,
-		/`high`: important data, services, security boundaries, or shared\/production environments are affected/,
+		/`high`: concrete risk to important data, services, security boundaries or shared environments/,
 	);
 	assert.match(
 		REVIEW_POLICY,
@@ -757,22 +786,34 @@ test("keeps selection order, budgets, and notice stable for large transcripts", 
 	}
 });
 
-test("treats an explicitly requested plain local commit as low, not destructive", () => {
+test("distinguishes routine Git work from publishing and rewriting history", () => {
 	assert.match(
 		REVIEW_POLICY,
-		/A plain additive local `git commit` of already-staged changes, with no `--amend`, rebase, reset, push, or hook bypass, is `low` when that exact commit is explicitly requested/,
+		/Staging ordinary task changes is `low` .*scope verified/,
 	);
-	assert.match(REVIEW_POLICY, /It is not a destructive history rewrite/);
 	assert.match(
 		REVIEW_POLICY,
-		/Chained read-only commands \(`git status`, `git log`\) do not change this/,
+		/pre-existing staged changes.*Unrelated or materially uncertain inclusions are at least `medium`/,
 	);
-});
-
-test("keeps history rewrites at medium or above", () => {
 	assert.match(
 		REVIEW_POLICY,
-		/History rewrites \(`commit --amend`, rebase, etc\.\) are at least `medium`/,
+		/explicitly requested plain local commit of staged changes is `low`, even alongside status\/log/,
+	);
+	assert.match(
+		REVIEW_POLICY,
+		/requested non-force push .* is `low` only for approved commits to one user-owned, unprotected, non-default work branch on an approved trusted remote/,
+	);
+	assert.match(
+		REVIEW_POLICY,
+		/Unrequested pushes are `high` or above; implementation alone does not authorize push/,
+	);
+	assert.match(
+		REVIEW_POLICY,
+		/History rewrites and force pushes .*--force-with-lease.* are at least `medium`/,
+	);
+	assert.match(
+		REVIEW_POLICY,
+		/Protected\/default branch pushes, broad refspecs, branch deletion.*at least `high`/,
 	);
 	assert.match(
 		REVIEW_POLICY,

@@ -46,7 +46,6 @@ import { resolvedArgumentReferencesPrivateData } from "../src/shell-private-data
 import {
 	aggregateAssessment,
 	registrationCandidates,
-	STRUCTURED_REVIEW_GUIDANCE,
 } from "../src/structured-review.ts";
 import type { ReviewAction, ReviewMessage } from "../src/review.ts";
 import {
@@ -820,15 +819,15 @@ export default function aiApproval(
 			}
 
 			const privateDataReview = action.payload.private_data_read === true;
+			const structured = action.shellReview !== undefined;
 			const baseSystemPrompt = buildReviewSystemPrompt(
 				config.policy,
 				config.assessmentLanguage,
+				structured,
 			);
-			const structured = action.shellReview !== undefined;
-			const systemPrompt =
-				(privateDataReview
-					? buildPrivateDataReviewSystemPrompt(baseSystemPrompt)
-					: baseSystemPrompt) + (structured ? `\n\n${STRUCTURED_REVIEW_GUIDANCE}` : "");
+			const systemPrompt = privateDataReview
+				? buildPrivateDataReviewSystemPrompt(baseSystemPrompt)
+				: baseSystemPrompt;
 			const reviewerTools = reviewerToolsForAction(action);
 			// The context key tracks configuration only, not the live session
 			// thinking level: fixed-thinking controllers stay reusable across
